@@ -6,7 +6,7 @@ application also ships the components below, each under its own license.
 ## FFmpeg (GPL-3.0-or-later)
 
 Video decoding, encoding, filtering and audio mixing are done by FFmpeg, bundled
-as two sidecar executables (`ffmpeg` and `ffprobe`) next to the application.
+as two sidecar executables (`ffmpeg-lev` and `ffprobe-lev`) next to the application.
 
 | Platform                  | Build                                                                                                                  | Pinned in `scripts/ffmpeg-sources.json` |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |

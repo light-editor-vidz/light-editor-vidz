@@ -8,6 +8,11 @@
 
 use std::path::{Path, PathBuf};
 
+/// Noms des sidecars. Le `.deb` et le `.rpm` les installent dans `/usr/bin` : le suffixe évite de
+/// s'approprier `/usr/bin/ffmpeg`, qui appartient au paquet `ffmpeg` de la distribution.
+const BUNDLED_FFMPEG: &str = "ffmpeg-lev";
+const BUNDLED_FFPROBE: &str = "ffprobe-lev";
+
 const EXE_SUFFIX: &str = if cfg!(windows) { ".exe" } else { "" };
 
 /// Binaire `name` livré à côté de l'exécutable courant, s'il existe.
@@ -22,7 +27,7 @@ pub fn ffmpeg_binary() -> String {
     if let Ok(path) = std::env::var("LIGHT_EDITOR_VIDZ_FFMPEG") {
         return path;
     }
-    bundled("ffmpeg")
+    bundled(BUNDLED_FFMPEG)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "ffmpeg".to_string())
 }
@@ -35,7 +40,7 @@ pub fn ffprobe_binary() -> String {
     if std::env::var("LIGHT_EDITOR_VIDZ_FFMPEG").is_ok() {
         return sibling_ffprobe(&ffmpeg_binary());
     }
-    bundled("ffprobe")
+    bundled(BUNDLED_FFPROBE)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "ffprobe".to_string())
 }

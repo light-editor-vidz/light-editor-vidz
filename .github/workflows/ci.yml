@@ -86,8 +86,8 @@ jobs:
       - run: cargo test --workspace
         working-directory: src-tauri
         env:
-          LIGHT_EDITOR_VIDZ_FFMPEG: ${{ github.workspace }}/src-tauri/binaries/ffmpeg-aarch64-apple-darwin
-          LIGHT_EDITOR_VIDZ_FFPROBE: ${{ github.workspace }}/src-tauri/binaries/ffprobe-aarch64-apple-darwin
+          LIGHT_EDITOR_VIDZ_FFMPEG: ${{ github.workspace }}/src-tauri/binaries/ffmpeg-lev-aarch64-apple-darwin
+          LIGHT_EDITOR_VIDZ_FFPROBE: ${{ github.workspace }}/src-tauri/binaries/ffprobe-lev-aarch64-apple-darwin
   rust:
     name: Rust tests
     # ort (NLLB translation) links a prebuilt onnxruntime that needs glibc >= 2.38.
@@ -113,5 +113,5 @@ jobs:
       - run: cargo test --workspace
         working-directory: src-tauri
         env:
-          LIGHT_EDITOR_VIDZ_FFMPEG: ${{ github.workspace }}/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu
-          LIGHT_EDITOR_VIDZ_FFPROBE: ${{ github.workspace }}/src-tauri/binaries/ffprobe-x86_64-unknown-linux-gnu
+          LIGHT_EDITOR_VIDZ_FFMPEG: ${{ github.workspace }}/src-tauri/binaries/ffmpeg-lev-x86_64-unknown-linux-gnu
+          LIGHT_EDITOR_VIDZ_FFPROBE: ${{ github.workspace }}/src-tauri/binaries/ffprobe-lev-x86_64-unknown-linux-gnu
