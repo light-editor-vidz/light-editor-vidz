@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-01
+
+### Fixed
+
+- Linux: the `.deb` and `.rpm` no longer install `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`, which blocked the installation of the system `ffmpeg` package and of any application depending on it. The bundled binaries are now named `ffmpeg-lev` and `ffprobe-lev`.
+
 ## [1.4.0] - 2026-11-26
 
 ### Security
