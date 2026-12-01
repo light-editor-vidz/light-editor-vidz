@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Télécharge les binaires ffmpeg/ffprobe (builds statiques GPL) pour une cible Rust et les place
-// dans src-tauri/binaries/<nom>-<triple>, où Tauri les embarque (bundle.externalBin).
+// dans src-tauri/binaries/<nom>-lev-<triple>, où Tauri les embarque (bundle.externalBin).
 //
 //   node scripts/fetch-ffmpeg.mjs [--target <triple>]    (défaut : la cible hôte de rustc)
 //
@@ -49,7 +49,7 @@ function extract(archive, dir) {
 }
 
 function install(from, name, triple) {
-  const dest = join(outDir, `${name}-${triple}`);
+  const dest = join(outDir, `${name}-lev-${triple}`);
   copyFileSync(from, dest);
   chmodSync(dest, 0o755);
 }
@@ -69,8 +69,8 @@ mkdirSync(outDir, { recursive: true });
 const stamp = join(outDir, `.ffmpeg-${triple}.version`);
 const wanted = JSON.stringify(target);
 if (
-  existsSync(join(outDir, `ffmpeg-${triple}`)) &&
-  existsSync(join(outDir, `ffprobe-${triple}`)) &&
+  existsSync(join(outDir, `ffmpeg-lev-${triple}`)) &&
+  existsSync(join(outDir, `ffprobe-lev-${triple}`)) &&
   existsSync(stamp) &&
   readFileSync(stamp, "utf8") === wanted
 ) {
