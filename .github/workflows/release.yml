@@ -69,9 +69,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, kind: linux, args: "" }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, kind: linux, args: "" }
-          - { os: macos-latest, target: aarch64-apple-darwin, kind: macos, args: "--target aarch64-apple-darwin" }
+          # `ggml` : jeu d'instructions visé par whisper.cpp (voir l'étape « Portable whisper.cpp build »).
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, kind: linux, args: "", ggml: "GGML_SSE42=ON GGML_AVX=ON GGML_AVX2=ON GGML_BMI2=ON GGML_FMA=ON GGML_F16C=ON" }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, kind: linux, args: "", ggml: "GGML_CPU_ARM_ARCH=armv8-a" }
+          - { os: macos-latest, target: aarch64-apple-darwin, kind: macos, args: "--target aarch64-apple-darwin", ggml: "" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -87,6 +88,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev cmake libclang-dev rpm 
+      # whisper.cpp se compile par défaut avec -march/-mcpu=native : le binaire hérite alors des
+      # instructions du runner (AVX-512, SVE…) et plante (SIGILL) sur les CPU qui ne les ont pas.
+      # On vise une base commune par cible, relayée à CMake par whisper-rs-sys :
+      # - x86_64 : AVX2/FMA/F16C/BMI2 (Intel depuis 2013, AMD depuis 2015) ; en dessous, l'app
+      #   refuse la transcription locale (`cpu_supported`) au lieu de planter ;
+      # - Linux ARM64 : armv8-a (Raspberry Pi 4 compris) ;
+      # - macOS : rien de plus, Apple clang vise par défaut l'apple-m1, que toutes les puces M ont.
+      - name: Portable whisper.cpp build
+        run: |
+          for flag in GGML_NATIVE=OFF ${{ matrix.ggml }}; do
+            echo "$flag" >> "$GITHUB_ENV"
+          done
       - run: npm ci
       - name: Download the bundled ffmpeg
         run: node scripts/fetch-ffmpeg.mjs --target ${{ matrix.target }}

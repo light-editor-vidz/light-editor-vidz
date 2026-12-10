@@ -7,6 +7,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le pr
 
 ## [Unreleased]
 
+### Corrigé
+
+- La génération de sous-titres avec le modèle Whisper local ne ferme plus l'application sur la plupart des processeurs (Linux x86_64 et ARM64) : le build de release de whisper.cpp utilisait les instructions de la machine de compilation (AVX-512, SVE). Il vise désormais AVX2 sur x86_64, ARMv8-A sur Linux ARM64 et l'Apple M1 sur macOS. Sur un processeur x86_64 sans AVX2, la transcription locale est refusée avec un message au lieu de planter.
+
 ## [1.4.1] - 2026-12-01
 
 ### Corrigé

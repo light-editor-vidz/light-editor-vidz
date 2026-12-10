@@ -343,6 +343,24 @@ fn detect_speech_in(
 /// La moitié des cœurs logiques : les threads de whisper.cpp s'attendent en boucle active, et les
 /// occuper tous effondre le débit dès que la machine fait autre chose (mesuré sur 8 cœurs logiques
 /// chargés, 30 s d'audio : 25 s avec 4 threads, plus de 2 min avec 8).
+/// Whether this CPU has the instructions the release build of whisper.cpp is compiled for
+/// (AVX2 baseline on x86_64, see `release.yml`): without them whisper crashes the whole app
+/// with an illegal instruction, so the run is refused before it starts.
+pub fn cpu_supported() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx")
+            && std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+            && std::arch::is_x86_feature_detected!("f16c")
+            && std::arch::is_x86_feature_detected!("bmi2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        true
+    }
+}
+
 pub fn thread_count() -> i32 {
     half_of(std::thread::available_parallelism().map_or(8, |n| n.get()))
 }

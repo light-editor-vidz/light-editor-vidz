@@ -531,6 +531,7 @@
     "networkUnreachable": "Le réseau est inaccessible : vérifiez votre connexion.",
     "noAudio": "Ce média n'a pas d'audio à transcrire.",
     "noCues": "Aucune parole détectée.",
+    "cpuUnsupported": "Ce processeur est trop ancien pour la transcription locale (AVX2 requis) : choisissez un moteur de transcription en ligne.",
     "pathNotAllowed": "Ce fichier n'a pas été choisi depuis l'app : rouvrez-le par une fenêtre de sélection ou en le déposant.",
     "sourceLangRequired": "Choisissez la langue parlée à traduire.",
     "unknownKey": "Clé d'API inconnue.",

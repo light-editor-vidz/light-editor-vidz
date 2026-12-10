@@ -336,6 +336,12 @@ pub async fn run(
         let (choice, language) = (settings.stt_engine, language.clone());
         blocking(move || build_cloud_stt(choice, language)).await?
     };
+    if cloud_engine.is_none() && !stt::local_whisper::cpu_supported() {
+        return Err(coded(
+            "cpu_unsupported",
+            "this processor lacks the instructions (AVX2) local transcription needs",
+        ));
+    }
     // A cloud engine gets the audio compressed once, straight from the source.
     let format = cloud_engine
         .as_ref()

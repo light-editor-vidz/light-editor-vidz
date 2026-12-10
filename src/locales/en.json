@@ -531,6 +531,7 @@
     "networkUnreachable": "The network is unreachable: check your connection.",
     "noAudio": "This media has no audio to transcribe.",
     "noCues": "No speech was found.",
+    "cpuUnsupported": "This processor is too old for local transcription (AVX2 required): choose an online transcription engine.",
     "pathNotAllowed": "This file was not chosen from the app: open it again from a dialog or by dropping it.",
     "sourceLangRequired": "Choose the spoken language to translate.",
     "unknownKey": "Unknown API key.",
