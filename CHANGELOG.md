@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [1.4.2] - 2026-12-10
 
+### Security
+
+- Dependency `serde_json` (1.0.157) updated to fix three published vulnerabilities.
+
 ### Fixed
 
 - Subtitle generation with the local Whisper model no longer closes the app on most processors (Linux x86_64 and ARM64): the release build of whisper.cpp used the instructions of the build machine (AVX-512, SVE). It now targets AVX2 on x86_64, ARMv8-A on Linux ARM64 and the Apple M1 on macOS. On an x86_64 processor without AVX2, local transcription is refused with a message instead of crashing.
