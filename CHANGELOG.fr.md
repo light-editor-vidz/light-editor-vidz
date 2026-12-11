@@ -7,6 +7,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le pr
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-11
+
+### Corrigé
+
+- macOS : tout le bundle de l’application reçoit désormais une signature ad hoc quand aucun certificat Apple n’est configuré, au lieu d’une signature incomplète que macOS rejette comme invalide. L’application n’est toujours pas notarisée : macOS peut demander de l’autoriser au premier lancement.
+
 ## [1.4.2] - 2026-12-10
 
 ### Sécurité
