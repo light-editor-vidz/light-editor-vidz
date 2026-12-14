@@ -2,8 +2,10 @@ use crate::audio::AudioBuffer;
 use crate::error::coded;
 use crate::job::Job;
 use anyhow::{bail, Result};
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
-    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
 };
 
 fn invalid(message: &str) -> anyhow::Error {
@@ -15,7 +17,7 @@ fn invalid(message: &str) -> anyhow::Error {
 fn sinc_params() -> SincInterpolationParameters {
     SincInterpolationParameters {
         sinc_len: 128,
-        f_cutoff: 0.95,
+        f_cutoff: Some(0.95),
         interpolation: SincInterpolationType::Linear,
         oversampling_factor: 128,
         window: WindowFunction::BlackmanHarris2,
@@ -86,14 +88,24 @@ fn resample_channel(
 ) -> Result<Vec<f32>> {
     let chunk_size = 1024usize;
     let frames = input_samples.len();
-    let mut resampler = SincFixedIn::<f32>::new(resample_ratio, 2.0, sinc_params(), chunk_size, 1)?;
+    let mut resampler = Async::<f32>::new_sinc(
+        resample_ratio,
+        2.0,
+        &sinc_params(),
+        chunk_size,
+        1,
+        FixedAsync::Input,
+    )?;
     // The sinc filter needs half its length of history before it emits the
     // sample matching input frame 0; those leading frames are dropped below.
     let delay = resampler.output_delay();
 
     // One output block, reused for every call.
-    let mut block = resampler.output_buffer_allocate(true);
-    let mut output: Vec<f32> = Vec::with_capacity(expected + delay + block[0].len());
+    let mut block = vec![0.0f32; resampler.output_frames_max()];
+    let block_frames = block.len();
+    let mut output: Vec<f32> = Vec::with_capacity(expected + delay + block_frames);
+    // A mono slice is its own interleaved form.
+    let input = InterleavedSlice::new(&input_samples[..], 1, frames)?;
 
     let mut pos = 0usize;
     while pos < frames {
@@ -102,28 +114,36 @@ fn resample_channel(
             job.progress(pos as f32 / frames as f32);
         }
         let end = (pos + chunk_size).min(frames);
-        let input = [&input_samples[pos..end]];
-        // A short last chunk is zero-padded by `process_partial_into_buffer`.
-        let (_, written) = if end - pos == chunk_size {
-            resampler.process_into_buffer(&input, &mut block, None)?
-        } else {
-            resampler.process_partial_into_buffer(Some(&input), &mut block, None)?
+        // A short last chunk is zero-padded up to the chunk size.
+        let indexing = Indexing {
+            input_offset: pos,
+            output_offset: 0,
+            partial_len: (end - pos < chunk_size).then_some(end - pos),
+            active_channels_mask: None,
         };
-        output.extend_from_slice(&block[0][..written]);
+        let mut out = InterleavedSlice::new_mut(&mut block[..], 1, block_frames)?;
+        let (_, written) = resampler.process_into_buffer(&input, &mut out, Some(&indexing))?;
+        output.extend_from_slice(&block[..written]);
         pos = end;
     }
-    drop(input_samples);
 
     // Keep flushing silence until the tail that the delay pushed out has come
     // through, otherwise the truncation below eats the end of the audio.
+    let silence = Indexing {
+        input_offset: 0,
+        output_offset: 0,
+        partial_len: Some(0),
+        active_channels_mask: None,
+    };
     while output.len() < expected + delay {
-        let (_, written) =
-            resampler.process_partial_into_buffer(None::<&[Vec<f32>]>, &mut block, None)?;
+        let mut out = InterleavedSlice::new_mut(&mut block[..], 1, block_frames)?;
+        let (_, written) = resampler.process_into_buffer(&input, &mut out, Some(&silence))?;
         if written == 0 {
             break;
         }
-        output.extend_from_slice(&block[0][..written]);
+        output.extend_from_slice(&block[..written]);
     }
+    drop(input_samples);
 
     output.drain(..delay.min(output.len()));
     output.truncate(expected);

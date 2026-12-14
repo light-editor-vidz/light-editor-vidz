@@ -111,7 +111,7 @@ describe("VideoPlayer", () => {
       const { container } = render(<Harness perspectiveH={20} perspectiveV={10} />);
       const video = container.querySelector("video") as HTMLVideoElement;
       expect(video.style.transform).toMatch(/^matrix3d\(/);
-      expect(video.style.transformOrigin).toBe("0 0");
+      expect(video.style.transformOrigin).toBe("0px 0px");
     } finally {
       for (const [k, d] of saved) {
         if (d) Object.defineProperty(HTMLVideoElement.prototype, k, d);
