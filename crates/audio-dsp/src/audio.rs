@@ -6,13 +6,12 @@ use hound::{SampleFormat, WavSpec, WavWriter};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 /// Upper bound on the up-front reservation: a corrupt header may claim any
 /// frame count, and it must not turn into a giant allocation.
@@ -45,24 +44,32 @@ impl AudioBuffer {
     }
 }
 
-/// First decodable track of the stream, with a decoder for it.
-fn open_track(
-    format: &dyn FormatReader,
-) -> Result<(
-    u32,
-    symphonia::core::codecs::CodecParameters,
-    Box<dyn Decoder>,
-)> {
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
+struct OpenTrack {
+    id: u32,
+    params: AudioCodecParameters,
+    /// Length the container announces, if it does.
+    num_frames: Option<u64>,
+    decoder: Box<dyn AudioDecoder>,
+}
+
+/// First audio track of the stream, with a decoder for it.
+fn open_track(format: &dyn FormatReader) -> Result<OpenTrack> {
+    let (track, params) = format
+        .first_track_known_codec(TrackType::Audio)
+        .and_then(|t| Some((t, t.codec_params.as_ref()?.audio()?.clone())))
         .ok_or_else(|| coded("unsupported_format", &[], "No audio track found"))?;
-    let params = track.codec_params.clone();
+    // Gapless (the default): the encoder's leading and trailing silence of an MP3 is removed, as
+    // the browser's decoder does for the preview. Without it, every re-export of an MP3 added its
+    // leading silence and shifted the export away from the preview.
     let decoder = symphonia::default::get_codecs()
-        .make(&params, &DecoderOptions::default())
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(|_| coded("unsupported_format", &[], "Unsupported codec"))?;
-    Ok((track.id, params, decoder))
+    Ok(OpenTrack {
+        id: track.id,
+        num_frames: track.num_frames,
+        params,
+        decoder,
+    })
 }
 
 fn is_eof(e: &SymError) -> bool {
@@ -182,35 +189,35 @@ fn decode_symphonia(path: &str) -> Result<AudioBuffer> {
         hint.with_extension(ext);
     }
 
-    let probed = symphonia::default::get_probe()
-        .format(
+    let mut format = symphonia::default::get_probe()
+        .probe(
             &hint,
             mss,
-            // Gapless : le silence d'encodeur (début et fin) des MP3 est retiré, comme le fait le
-            // décodeur du navigateur pour l'aperçu. Sans cela, chaque ré-export d'un MP3
-            // ajoutait son silence de tête et décalait l'export de l'aperçu.
-            &FormatOptions {
-                enable_gapless: true,
-                ..Default::default()
-            },
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .map_err(|_| coded("unsupported_format", &[], "Unsupported audio format"))?;
 
-    let mut format = probed.format;
-    let (mut track_id, codec_params, mut decoder) = open_track(format.as_ref())?;
+    let OpenTrack {
+        id: mut track_id,
+        params: codec_params,
+        num_frames,
+        mut decoder,
+    } = open_track(format.as_ref())?;
 
     // Layout is taken from the decoded frames, not from the container metadata:
     // codec parameters may omit the channel count or the sample rate entirely.
     let mut channel_samples: Vec<Vec<f32>> = Vec::new();
     let mut sample_rate = codec_params.sample_rate.unwrap_or(0);
-    let reserve = codec_params.n_frames.unwrap_or(0).min(MAX_RESERVED_FRAMES) as usize;
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let reserve = num_frames.unwrap_or(0).min(MAX_RESERVED_FRAMES) as usize;
+    // One planar block for the whole file, reused from packet to packet.
+    let mut planes: Vec<Vec<f32>> = Vec::new();
     let mut resets = 0usize;
 
     loop {
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => break,
             Err(e) if is_eof(&e) => break,
             Err(SymError::ResetRequired) => {
                 // The track list changed (chained streams): decoders must be
@@ -219,26 +226,30 @@ fn decode_symphonia(path: &str) -> Result<AudioBuffer> {
                 if resets > MAX_STREAM_RESETS {
                     bail!("Too many stream resets");
                 }
-                (track_id, _, decoder) = open_track(format.as_ref())?;
+                OpenTrack {
+                    id: track_id,
+                    decoder,
+                    ..
+                } = open_track(format.as_ref())?;
                 continue;
             }
             Err(e) => return Err(e).context("Cannot read the audio stream"),
         };
 
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
 
         match decoder.decode(&packet) {
             Ok(decoded) => {
-                let spec = *decoded.spec();
-                let n_ch = spec.channels.count();
+                let n_ch = decoded.spec().channels().count();
+                let rate = decoded.spec().rate();
                 let frames = decoded.frames();
                 if n_ch == 0 || frames == 0 {
                     continue;
                 }
                 if sample_rate == 0 {
-                    sample_rate = spec.rate;
+                    sample_rate = rate;
                 }
                 if channel_samples.is_empty() {
                     channel_samples = (0..n_ch).map(|_| Vec::with_capacity(reserve)).collect();
@@ -249,21 +260,9 @@ fn decode_symphonia(path: &str) -> Result<AudioBuffer> {
                     );
                 }
 
-                // One sample buffer for the whole file, regrown only when a
-                // packet is bigger than any seen so far.
-                let needed = frames * n_ch;
-                let too_small = match &sample_buf {
-                    Some(b) => b.capacity() < needed,
-                    None => true,
-                };
-                if too_small {
-                    sample_buf = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
-                }
-                let sb = sample_buf.as_mut().expect("allocated above");
-                sb.copy_planar_ref(decoded);
-                let planar = sb.samples();
-                for (c, ch) in channel_samples.iter_mut().enumerate() {
-                    ch.extend_from_slice(&planar[c * frames..(c + 1) * frames]);
+                decoded.copy_to_vecs_planar(&mut planes);
+                for (ch, plane) in channel_samples.iter_mut().zip(&planes) {
+                    ch.extend_from_slice(plane);
                 }
             }
             Err(e) if is_eof(&e) => break,

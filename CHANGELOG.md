@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-14
+
+### Changed
+
+- Updated the libraries the app is built with, including the audio decoding and resampling ones.
+
 ## [1.4.3] - 2026-12-11
 
 ### Fixed

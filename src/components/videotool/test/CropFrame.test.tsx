@@ -85,6 +85,6 @@ describe("CropFrame", () => {
     );
     const layer = container.querySelector('[style*="position: absolute"]') as HTMLElement;
     expect(layer.style.transform).toMatch(/^matrix3d\(/);
-    expect(layer.style.transformOrigin).toBe("0 0");
+    expect(layer.style.transformOrigin).toBe("0px 0px");
   });
 });

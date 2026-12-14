@@ -88,11 +88,11 @@ describe("TextElementView", () => {
   });
 
   it("defaults the font size to 4cqw", () => {
-    expect(draw()).toHaveStyle({ fontSize: "4cqw" });
+    expect(draw().style.fontSize).toBe("4cqw");
   });
 
   it("uses the configured font size", () => {
-    expect(draw({ font_size: 8 } as Partial<TextEl>)).toHaveStyle({ fontSize: "8cqw" });
+    expect(draw({ font_size: 8 } as Partial<TextEl>).style.fontSize).toBe("8cqw");
   });
 
   it("renders bold as weight 800 and anything else as 500", () => {
@@ -101,13 +101,13 @@ describe("TextElementView", () => {
   });
 
   it("turns a letter spacing into cqw units", () => {
-    expect(draw({ letter_spacing: 2 } as Partial<TextEl>)).toHaveStyle({ letterSpacing: "2cqw" });
+    expect(draw({ letter_spacing: 2 } as Partial<TextEl>).style.letterSpacing).toBe("2cqw");
   });
 
   it("builds a text shadow from its colour", () => {
-    expect(draw({ text_shadow: "rgb(0, 0, 0)" } as Partial<TextEl>)).toHaveStyle({
-      textShadow: "calc(var(--u, 1px) * 2.5) calc(var(--u, 1px) * 2.5) calc(var(--u, 1px) * 5) rgb(0, 0, 0)",
-    });
+    expect(draw({ text_shadow: "rgb(0, 0, 0)" } as Partial<TextEl>).style.textShadow).toBe(
+      "calc(var(--u, 1px) * 2.5) calc(var(--u, 1px) * 2.5) calc(var(--u, 1px) * 5) rgb(0, 0, 0)",
+    );
   });
 
   it.each([
@@ -151,9 +151,7 @@ describe("ImageElementView", () => {
   });
 
   it("rounds the corners when asked", () => {
-    expect(draw({ corner_radius: 12 } as Partial<ImageEl>).wrapper).toHaveStyle({
-      borderRadius: "calc(var(--u, 1px) * 12)",
-    });
+    expect(draw({ corner_radius: 12 } as Partial<ImageEl>).wrapper.style.borderRadius).toBe("calc(var(--u, 1px) * 12)");
   });
 
   it("draws a border with its default width", () => {
@@ -632,7 +630,8 @@ describe("VideoElementView — effets", () => {
 
   it("recadre l'aperçu sur la zone choisie, que l'ajustement applique ensuite", async () => {
     const node = await drawn({ crop: { x: 0.25, y: 0.1, w: 0.5, h: 0.8 } });
-    expect(node.getAttribute("style")).toContain("object-view-box: inset(10% 25% 10% 25%)");
+    // jsdom shortens the four values of inset() as CSS does.
+    expect(node.getAttribute("style")).toContain("object-view-box: inset(10% 25%)");
   });
 
   it("aperçoit la vignette par un dégradé, qu'un filtre CSS ne sait pas rendre", async () => {

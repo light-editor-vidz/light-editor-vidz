@@ -1,6 +1,6 @@
 [package]
 name = "light-editor-vidz"
-version = "1.4.3"
+version = "1.4.4"
 description = "Light video editor: compose scenes, text, images and video, export to MP4"
 authors = ["Sikander RAVATE <r.sik@hotmail.fr>"]
 license = "MIT"
@@ -61,7 +61,7 @@ futures = "0.3"
 tokio = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "macros", "sync", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
