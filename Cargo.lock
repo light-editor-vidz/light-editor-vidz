@@ -2885,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "light-editor-vidz"
-version = "1.4.4"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "audio-dsp",

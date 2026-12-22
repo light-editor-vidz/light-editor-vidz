@@ -1,7 +1,7 @@
 import { describeError } from "../lib/errors";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, ask } from "@tauri-apps/plugin-dialog";
 import type { Project } from "../bindings/Project";
 import type { ShapeType } from "../bindings/ShapeType";
 import type { AudioTrack } from "../bindings/AudioTrack";
@@ -32,6 +32,7 @@ import {
   ungroupElements,
   updateElementInProject,
   updateElementTiming,
+  updateVideoLayer,
   type ElementPatch,
 } from "../lib/elements";
 import {
@@ -63,6 +64,8 @@ import { registerBeforeExit } from "../lib/lifecycle";
 import { confirmInterrupt } from "../lib/busyWork";
 import type { TransitionType } from "../bindings/TransitionType";
 import { useStableCallback } from "../lib/useStableCallback";
+import { capToMedia, touchedSince } from "../lib/mediaLimit";
+import { useMediaDuration } from "../lib/mediaDurations";
 import { dropIdleMedia } from "../lib/mediaCache";
 import { clampPosition } from "../lib/geometry";
 import TopBar from "./editor/TopBar";
@@ -78,6 +81,8 @@ import MediaVersionDialog from "./editor/MediaVersionDialog";
 import LibraryPanel from "./editor/LibraryPanel";
 import CanvasStage from "./editor/CanvasStage";
 import PropertiesPanel from "./editor/PropertiesPanel";
+import type { VideoLayer } from "../bindings/VideoLayer";
+import { createLayer, type CatalogEntry } from "../lib/videoLayers";
 import Timeline from "./editor/Timeline";
 import AudioPlayer from "./editor/AudioPlayer";
 import { useEditorShortcuts } from "./editor/useEditorShortcuts";
@@ -145,6 +150,10 @@ export default function Editor({
   const [leftTab, setLeftTab] = useState<LeftTab>("text");
   const [playing, setPlaying] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Calque d'effet sélectionné ; il ne compte que tant que sa vidéo est la seule sélection.
+  const [effectId, setEffectId] = useState<string | null>(null);
+  // La séquence cliquée dans la timeline, tant que rien d'autre n'est sélectionné.
+  const [sceneSelected, setSceneSelected] = useState(false);
   // Horloge hors de l'état React : voir `playbackClock.ts`.
   const [clock] = useState(() => createPlaybackClock());
   const [clipboard, setClipboard] = useState<Element[]>([]);
@@ -312,8 +321,20 @@ export default function Editor({
       window.removeEventListener("pointercancel", up, true);
     };
   }, [flushMutations]);
+  // Aucune modification ne fait durer une vidéo ou un son plus que son fichier.
+  const mediaDuration = useMediaDuration(projectDir);
+  const mediaDurationRef = useRef(mediaDuration);
+  useEffect(() => {
+    mediaDurationRef.current = mediaDuration;
+  });
+  // Clips tout juste ajoutés : limités dès que la durée de leur fichier est lue.
+  const addedClips = useRef(new Set<string>());
   const mutate = useCallback(
-    (fn: (p: Project) => Project, coalesceKey?: string) => {
+    (change: (p: Project) => Project, coalesceKey?: string) => {
+      const fn = (p: Project) => {
+        const next = change(p);
+        return next === p ? p : capToMedia(next, mediaDurationRef.current, touchedSince(p));
+      };
       if (!coalesceKey || !pointerHeld.current) {
         // Une action ponctuelle (ou au clavier) passe après celles déjà en attente.
         flushMutations();
@@ -327,6 +348,16 @@ export default function Editor({
     [flushMutations],
   );
   useEffect(() => flushMutations, [flushMutations]);
+  useEffect(() => {
+    for (const id of addedClips.current) {
+      const element = project ? findElement(project, id) : null;
+      const src = element?.type === "video" ? element.src : project?.audio_tracks.find((track) => track.id === id)?.src;
+      if (!src || mediaDuration(src) === undefined) continue;
+      addedClips.current.delete(id);
+      // Même clé que l'ajout : « Annuler » retire le clip d'un coup.
+      mutate((p) => capToMedia(p, mediaDuration, (other) => other === id), `add:${id}`);
+    }
+  }, [project, mediaDuration, mutate]);
 
   // Une nouvelle version d'un média du projet vient d'être enregistrée depuis son onglet : les clips
   // qui utilisaient l'ancienne peuvent la reprendre (un seul pas d'annulation).
@@ -529,9 +560,11 @@ export default function Editor({
   }, [activeComposition]);
 
   function addAndSelect(element: ReturnType<typeof createTitleElement>) {
+    setSceneSelected(false);
     const active = getActive();
     if (!project || !active) return;
-    mutate((p) => addElementToComposition(p, active.composition.id, element));
+    addedClips.current.add(element.id);
+    mutate((p) => addElementToComposition(p, active.composition.id, element), `add:${element.id}`);
     setSelectedIds([element.id]);
   }
 
@@ -540,7 +573,8 @@ export default function Editor({
     // Piste globale au projet (non rattachée à une scène), posée au début de la timeline et
     // jouant jusqu'à la fin du projet par défaut.
     const track = { ...createAudioTrack(relativeSrc, name), subtitles };
-    mutate((p) => addAudioTrackToProject(p, track));
+    addedClips.current.add(track.id);
+    mutate((p) => addAudioTrackToProject(p, track), `add:${track.id}`);
     setSelectedIds([track.id]);
   }
 
@@ -615,7 +649,18 @@ export default function Editor({
     mutate((p) => moveElementToIndex(p, elementId, toIndex));
   }
 
+  /** Le calque d'effet sélectionné et sa vidéo. */
+  function getSelectedEffect() {
+    if (!project || selectedIds.length !== 1) return null;
+    const element = findElement(project, selectedIds[0]);
+    if (element?.type !== "video") return null;
+    const layer = element.layers?.find((l) => l.id === effectId);
+    return layer ? { element, layer } : null;
+  }
+
   function handleSelectElement(id: string | null, additive: boolean) {
+    setEffectId(null);
+    setSceneSelected(false);
     if (id === null) {
       if (!additive) setSelectedIds([]);
       return;
@@ -641,6 +686,7 @@ export default function Editor({
   }
 
   function handleMarqueeSelect(ids: string[], additive: boolean) {
+    setSceneSelected(false);
     if (ids.length === 0) {
       if (!additive) setSelectedIds([]);
       return;
@@ -648,7 +694,33 @@ export default function Editor({
     setSelectedIds((prev) => (additive ? Array.from(new Set([...prev, ...ids])) : ids));
   }
 
+  async function deleteScene(compId: string) {
+    const current = projectRef.current;
+    const comp = current?.compositions.find((c) => c.id === compId);
+    // La dernière séquence reste : un projet en a toujours une.
+    if (!current || !comp || current.compositions.length <= 1) return;
+    if (comp.elements.length > 0) {
+      const confirmed = await ask(t("timeline.confirmDeleteScene", { name: comp.name }), { kind: "warning" });
+      if (!confirmed) return;
+    }
+    setSceneSelected(false);
+    mutate((p) => removeComposition(p, compId));
+  }
+
   function handleDeleteSelected() {
+    const scene = getActive();
+    if (sceneSelected && selectedIds.length === 0 && scene) {
+      void deleteScene(scene.composition.id);
+      return;
+    }
+    const effect = getSelectedEffect();
+    if (effect) {
+      // Seul le calque disparaît, la vidéo reste sélectionnée.
+      const layers = (effect.element.layers ?? []).filter((l) => l.id !== effect.layer.id);
+      mutate((p) => updateElementInProject(p, effect.element.id, { layers }));
+      setEffectId(null);
+      return;
+    }
     if (selectedIds.length === 0) return;
     mutate((p) => {
       let next = p;
@@ -664,6 +736,14 @@ export default function Editor({
   }
 
   function handleDuplicateSelected() {
+    const effect = getSelectedEffect();
+    if (effect) {
+      const copy = { ...effect.layer, id: crypto.randomUUID() };
+      const layers = [...(effect.element.layers ?? []), copy];
+      mutate((p) => updateElementInProject(p, effect.element.id, { layers }));
+      setEffectId(copy.id);
+      return;
+    }
     if (!project || selectedIds.length === 0) return;
     let next = project;
     const newIds: string[] = [];
@@ -729,6 +809,7 @@ export default function Editor({
   }
 
   useEditorShortcuts({
+    sceneSelected,
     hasActiveComposition: activeComposition !== null,
     selectedIds,
     selectedElementIds,
@@ -746,7 +827,10 @@ export default function Editor({
       selectAll: () => setSelectedIds(activeComposition?.elements.map((el) => el.id) ?? []),
       group: handleGroup,
       ungroup: handleUngroup,
-      deselect: () => setSelectedIds([]),
+      deselect: () => {
+        setSelectedIds([]);
+        setSceneSelected(false);
+      },
       undo: handleUndo,
       redo: handleRedo,
     },
@@ -804,7 +888,10 @@ export default function Editor({
   const sEditLinkedCues = useStableCallback(editLinkedCues);
   const sSelectComposition = useStableCallback((id: string) => {
     const comp = projectRef.current?.compositions.find((c) => c.id === id);
-    if (comp) clock.set(comp.start_time);
+    if (!comp) return;
+    clock.set(comp.start_time);
+    setSelectedIds([]);
+    setSceneSelected(true);
   });
   const sTimelineSelect = useStableCallback((id: string) => handleSelectElement(id, false));
   const sAddComposition = useStableCallback(() => mutate(addComposition));
@@ -829,7 +916,7 @@ export default function Editor({
   const sReorderComposition = useStableCallback((compId: string, direction: 1 | -1) =>
     mutate((p) => reorderComposition(p, compId, direction)),
   );
-  const sDeleteComposition = useStableCallback((compId: string) => mutate((p) => removeComposition(p, compId)));
+  const sDeleteComposition = useStableCallback((compId: string) => void deleteScene(compId));
   const sDuplicateComposition = useStableCallback((compId: string) => {
     const current = projectRef.current;
     if (!current) return;
@@ -840,6 +927,37 @@ export default function Editor({
   });
   const sUpdateElementTiming = useStableCallback((elementId: string, startTime: number, duration: number | null) =>
     mutate((p) => updateElementTiming(p, elementId, startTime, duration), `timing:${elementId}`),
+  );
+  // Sur la vidéo sélectionnée, ou sur la seule vidéo de la scène ; à la tête de lecture.
+  const sAddEffect = useStableCallback((entry: CatalogEntry) => {
+    const active = getActive();
+    if (!active) return;
+    const videos = active.composition.elements.filter((el) => el.type === "video");
+    const target = videos.find((el) => selectedIds.includes(el.id)) ?? (videos.length === 1 ? videos[0] : undefined);
+    if (!target) {
+      setNotice({ kind: "warning", message: t("videoLayers.noVideo") });
+      return;
+    }
+    const duration = target.duration ?? active.composition.duration - target.start_time;
+    const layers = target.layers ?? [];
+    const layer = createLayer(entry, duration, layers, active.localTime - target.start_time);
+    mutate((p) => updateElementInProject(p, target.id, { layers: [...layers, layer] }));
+    setSelectedIds([target.id]);
+    setEffectId(layer.id);
+  });
+  const sUpdateVideoLayer = useStableCallback((elementId: string, layer: VideoLayer) =>
+    mutate((p) => updateVideoLayer(p, elementId, layer), `layer:${layer.id}`),
+  );
+  const sSelectEffect = useStableCallback((elementId: string, layerId: string) => {
+    setSceneSelected(false);
+    setSelectedIds([elementId]);
+    setEffectId(layerId);
+  });
+  const sTrimElement = useStableCallback((elementId: string, patch: ElementPatch) =>
+    mutate((p) => updateElementInProject(p, elementId, patch), `timing:${elementId}`),
+  );
+  const sTrimAudio = useStableCallback((trackId: string, patch: Partial<AudioTrack>) =>
+    mutate((p) => updateAudioTrackInProject(p, trackId, patch), `timing:${trackId}`),
   );
   const sUpdateAudioTiming = useStableCallback((trackId: string, startTime: number, duration: number | null) =>
     mutate((p) => updateAudioTrackInProject(p, trackId, { start_time: startTime, duration }), `timing:${trackId}`),
@@ -962,6 +1080,7 @@ export default function Editor({
       <div className="editor-middle">
         <CategoryRail active={leftTab} onChange={setLeftTab} />
         <LibraryPanel
+          onAddEffect={sAddEffect}
           active={leftTab}
           projectDir={projectDir}
           project={project}
@@ -1017,6 +1136,8 @@ export default function Editor({
           onGenerateSubtitles={sSubsForSelection}
           onEditLinkedCues={sEditLinkedCues}
           onEditMedia={editClipMedia}
+          selectedEffectId={getSelectedEffect()?.layer.id ?? null}
+          onDeleteEffect={getSelectedEffect() ? sDelete : undefined}
         />
       </div>
       <Timeline
@@ -1037,6 +1158,11 @@ export default function Editor({
         onDuplicateComposition={sDuplicateComposition}
         onUpdateElementTiming={sUpdateElementTiming}
         onUpdateAudioTiming={sUpdateAudioTiming}
+        onUpdateVideoLayer={sUpdateVideoLayer}
+        onTrimElement={sTrimElement}
+        onTrimAudio={sTrimAudio}
+        selectedEffectId={getSelectedEffect()?.layer.id ?? null}
+        onSelectEffect={sSelectEffect}
         onSplit={sSplit}
         onDelete={sDelete}
         onDuplicate={sDuplicate}

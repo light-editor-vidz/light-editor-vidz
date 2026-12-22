@@ -12,12 +12,16 @@ import { BlendModeField } from "./BlendModeField";
 import { ImagePanFields } from "./ImagePanFields";
 import { PositionFields } from "./PositionFields";
 import { AnimationFields } from "./AnimationFields";
+import { VideoLayerFields } from "./VideoLayerFields";
+import { sourceElapsed, timelineElapsed } from "../../../lib/videoLayers";
 
 export function MediaProperties({
   element,
   onUpdate,
   activeDuration,
+  selectedEffectId,
 }: {
+  selectedEffectId?: string | null;
   element: Extract<Element, { type: "image" | "video" }>;
   onUpdate: (patch: ElementPatch) => void;
   /** Durée actuellement active (résolue) de l'élément — utilisée pour calculer le point de
@@ -25,6 +29,13 @@ export function MediaProperties({
   activeDuration: number;
 }) {
   const { t } = useTranslation();
+  // Secondes de source jouées par le clip : sa vitesse et ses calques de vitesse compris.
+  const sourceLength =
+    element.type === "video" ? sourceElapsed(element.playback_speed, element.layers, activeDuration) : 0;
+  const durationFor = (length: number) =>
+    element.type === "video"
+      ? Math.max(0.1, timelineElapsed(element.playback_speed, element.layers, Math.max(0, length)))
+      : activeDuration;
   return (
     <>
       <Header
@@ -65,8 +76,7 @@ export function MediaProperties({
                     const newOffset = Math.max(0, offset);
                     // Décaler le point d'entrée ne doit pas déplacer le point de sortie déjà
                     // choisi : on ajuste la durée en sens inverse pour le compenser.
-                    const sourceEnd = element.video_offset + activeDuration * element.playback_speed;
-                    const newDuration = Math.max(0.1, (sourceEnd - newOffset) / element.playback_speed);
+                    const newDuration = durationFor(element.video_offset + sourceLength - newOffset);
                     onUpdate({ video_offset: newOffset, duration: newDuration });
                   }}
                 />
@@ -77,10 +87,9 @@ export function MediaProperties({
                   className="properties-input mono"
                   step={0.1}
                   min={element.video_offset + 0.1}
-                  value={element.video_offset + activeDuration * element.playback_speed}
+                  value={element.video_offset + sourceLength}
                   onChange={(sourceEnd) => {
-                    const newDuration = Math.max(0.1, (sourceEnd - element.video_offset) / element.playback_speed);
-                    onUpdate({ duration: newDuration });
+                    onUpdate({ duration: durationFor(sourceEnd - element.video_offset) });
                   }}
                 />
               </label>
@@ -130,6 +139,12 @@ export function MediaProperties({
               <option value="loop">{t("properties.videoEndLoop")}</option>
             </select>
           </div>
+          <VideoLayerFields
+            layers={element.layers ?? []}
+            clipDuration={activeDuration}
+            selectedId={selectedEffectId}
+            onChange={(layers) => onUpdate({ layers })}
+          />
           <ChromaKeyFields value={element.chroma_key} onChange={(chroma_key) => onUpdate({ chroma_key })} />
         </>
       )}

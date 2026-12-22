@@ -5,6 +5,7 @@ import type { Element } from "../../bindings/Element";
 import type { AudioTrack } from "../../bindings/AudioTrack";
 import type { SubtitleCue } from "../../components/videotool/utils/srt";
 import { addElementToComposition, createSubtitleElement } from "../elements";
+import { sourceElapsed, timelineElapsed } from "../videoLayers";
 
 export interface TimedCue {
   start: number;
@@ -34,14 +35,14 @@ export function cuesOfVideoElement(
   sceneStart: number,
   sceneDuration: number,
 ): TimedCue[] {
-  const speed = element.playback_speed > 0.01 ? element.playback_speed : 1;
+  const { playback_speed: speed, layers } = element;
   const duration = element.duration ?? sceneDuration - element.start_time;
   const origin = sceneStart + element.start_time;
   return clipAndMap(
     cues,
     element.video_offset,
-    element.video_offset + duration * speed,
-    (t) => origin + (t - element.video_offset) / speed,
+    element.video_offset + sourceElapsed(speed, layers, duration),
+    (t) => origin + timelineElapsed(speed, layers, t - element.video_offset),
   );
 }
 

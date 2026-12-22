@@ -480,6 +480,8 @@ function SceneLayer({
                 element={el}
                 projectDir={projectDir}
                 localTime={localTime}
+                clipDuration={activeDuration}
+                aspect={aspect}
                 playing={playing}
                 panTransform={panTransform}
               />

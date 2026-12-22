@@ -1,7 +1,7 @@
 import { exceedsMedia, useMediaDuration } from "../../lib/mediaDurations";
 import { useEditMenu } from "./EditMenu";
 import { NumberField } from "./properties/NumberField";
-import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Scissors, Trash2, Copy, Search, Plus, ChevronLeft, ChevronRight } from "lucide-react";
 import type { Project } from "../../bindings/Project";
@@ -9,7 +9,12 @@ import type { Composition } from "../../bindings/Composition";
 import type { Element } from "../../bindings/Element";
 import type { AudioTrack } from "../../bindings/AudioTrack";
 import { startHorizontalDrag } from "../../lib/pointerDrag";
+import { snap, SNAP_PX, trimAudioStart, trimElementStart } from "../../lib/timelineEdit";
+import type { ElementPatch } from "../../lib/elements";
 import { useClockValue, type PlaybackClock } from "../../lib/playbackClock";
+import { MIN_LAYER_DURATION, sourceElapsed, timelineElapsed } from "../../lib/videoLayers";
+import { layerLabel } from "../../lib/videoLayerLabel";
+import type { VideoLayer } from "../../bindings/VideoLayer";
 
 interface Props {
   project: Project;
@@ -30,6 +35,13 @@ interface Props {
   onDuplicateComposition: (compId: string) => void;
   onUpdateElementTiming: (elementId: string, startTime: number, duration: number | null) => void;
   onUpdateAudioTiming: (trackId: string, startTime: number, duration: number | null) => void;
+  onUpdateVideoLayer: (elementId: string, layer: VideoLayer) => void;
+  /** Rognage par le bord gauche : le nouvel état du clip, calculé depuis son état au début du geste. */
+  onTrimElement: (elementId: string, patch: ElementPatch) => void;
+  onTrimAudio: (trackId: string, patch: Partial<AudioTrack>) => void;
+  /** Calque d'effet sélectionné : « Supprimer » ne retire alors que lui. */
+  selectedEffectId?: string | null;
+  onSelectEffect: (elementId: string, layerId: string) => void;
   onSplit: () => void;
   onDelete: () => void;
   onDuplicate: () => void;
@@ -49,6 +61,9 @@ const COLOR_BY_TYPE: Record<Element["type"], string> = {
 };
 
 const MIN_DURATION = 0.2;
+
+/** Déplacer le clip, ou tirer son bord gauche (`start`) ou droit (`resize`). */
+type Mode = "move" | "start" | "resize";
 
 /** Tête de lecture : seul élément de la timeline qui suit l'horloge image par image. */
 function Playhead({
@@ -94,6 +109,11 @@ function Timeline({
   onDuplicateComposition,
   onUpdateElementTiming,
   onUpdateAudioTiming,
+  onUpdateVideoLayer,
+  onTrimElement,
+  onTrimAudio,
+  selectedEffectId,
+  onSelectEffect,
   onSplit,
   onDelete,
   onDuplicate,
@@ -102,7 +122,7 @@ function Timeline({
   onEditElement,
   projectDir = "",
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const editMenu = useEditMenu();
   const mediaDuration = useMediaDuration(projectDir);
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -140,49 +160,147 @@ function Timeline({
 
   function startCompositionResize(comp: Composition, e: ReactPointerEvent) {
     const startDuration = comp.duration;
-    startHorizontalDrag(e, (deltaPx) => {
-      onResizeComposition(comp.id, Math.max(MIN_DURATION, startDuration + deltaPx / pxPerSec));
+    startSnappedDrag(e, comp.id, [comp.start_time + startDuration], (delta) => {
+      onResizeComposition(comp.id, Math.max(MIN_DURATION, startDuration + delta));
     });
   }
 
-  function startElementDrag(comp: Composition, el: Element, mode: "move" | "resize", e: ReactPointerEvent) {
+  // Repère sur lequel le bord déplacé est collé, affiché pendant le geste.
+  const [guide, setGuide] = useState<number | null>(null);
+
+  /** Les bords sur lesquels se coller : scènes, clips, calques, pistes, fins des fichiers et tête
+   * de lecture, sauf ceux qui bougent avec ce qu'on déplace. */
+  function snapTargets(moving: string): number[] {
+    const targets = [0, clock.get()];
+    const add = (start: number, duration: number) => targets.push(start, start + duration);
+    // Scène redimensionnée : sa fin, les scènes suivantes et les clips « jusqu'à la fin » suivent.
+    const resized = project.compositions.findIndex((c) => c.id === moving);
+    project.compositions.forEach((comp, i) => {
+      if (resized < 0 || i < resized) add(comp.start_time, comp.duration);
+      if (comp.id !== activeCompositionId && comp.id !== moving) return;
+      for (const el of comp.elements) {
+        if (el.id === moving) continue;
+        const start = comp.start_time + el.start_time;
+        targets.push(start);
+        if (el.duration !== null || comp.id !== moving) {
+          targets.push(start + (el.duration ?? comp.duration - el.start_time));
+        }
+        if (el.type !== "video") continue;
+        for (const layer of el.layers ?? []) if (layer.id !== moving) add(start + layer.start, layer.duration);
+        const media = mediaDuration(el.src);
+        if (media !== undefined && !el.loop_video) {
+          targets.push(start + timelineElapsed(el.playback_speed, el.layers, media - el.video_offset));
+        }
+      }
+    });
+    for (const track of project.audio_tracks) {
+      if (track.id === moving) continue;
+      targets.push(track.start_time);
+      if (track.duration !== null || resized < 0) {
+        targets.push(track.start_time + (track.duration ?? project.duration - track.start_time));
+      }
+      const media = mediaDuration(track.src);
+      if (media !== undefined) targets.push(track.start_time + (media - track.audio_offset) / track.speed);
+    }
+    return targets;
+  }
+
+  /** Glisse des bords (en temps global) : `apply` reçoit le décalage en secondes, aimanté sauf si
+   * Alt est enfoncée. */
+  function startSnappedDrag(e: ReactPointerEvent, moving: string, edges: number[], apply: (delta: number) => void) {
+    const targets = snapTargets(moving);
+    startHorizontalDrag(
+      e,
+      (deltaPx, event) => {
+        const delta = deltaPx / pxPerSec;
+        const found = event.altKey
+          ? null
+          : snap(
+              edges.map((edge) => edge + delta),
+              targets,
+              SNAP_PX / pxPerSec,
+            );
+        setGuide(found?.target ?? null);
+        apply(delta + (found?.delta ?? 0));
+      },
+      () => setGuide(null),
+    );
+  }
+
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+  function startElementDrag(comp: Composition, el: Element, mode: Mode, e: ReactPointerEvent) {
     onSelectElement(el.id);
     const startStartTime = el.start_time;
     const startDuration = el.duration ?? comp.duration - el.start_time;
-    startHorizontalDrag(e, (deltaPx) => {
-      const deltaSec = deltaPx / pxPerSec;
+    const origin = comp.start_time + startStartTime;
+    const edges =
+      mode === "move" ? [origin, origin + startDuration] : mode === "start" ? [origin] : [origin + startDuration];
+    startSnappedDrag(e, el.id, edges, (delta) => {
       if (mode === "move") {
         // Un clip qui dure « jusqu'à la fin de la scène » (durée nulle) le reste après un
         // déplacement ; un clip de durée fixe ne doit pas dépasser la fin de la scène.
         const latestStart =
           comp.duration - (el.duration === null ? MIN_DURATION : Math.min(startDuration, comp.duration));
-        const newStart = Math.max(0, Math.min(latestStart, startStartTime + deltaSec));
+        const newStart = clamp(startStartTime + delta, 0, latestStart);
         onUpdateElementTiming(el.id, newStart, el.duration === null ? null : startDuration);
+      } else if (mode === "start") {
+        const newStart = clamp(startStartTime + delta, 0, startStartTime + startDuration - MIN_DURATION);
+        onTrimElement(el.id, trimElementStart(el, newStart));
       } else {
-        const newDuration = Math.max(MIN_DURATION, Math.min(comp.duration - startStartTime, startDuration + deltaSec));
+        const newDuration = clamp(startDuration + delta, MIN_DURATION, comp.duration - startStartTime);
         onUpdateElementTiming(el.id, startStartTime, newDuration);
+      }
+    });
+  }
+
+  // Un calque d'effet se règle dans les bornes de son clip (`origin` : début du clip).
+  function startLayerDrag(
+    el: Element,
+    origin: number,
+    clipDuration: number,
+    layer: VideoLayer,
+    mode: Mode,
+    e: ReactPointerEvent,
+  ) {
+    onSelectElement(el.id);
+    onSelectEffect(el.id, layer.id);
+    const from = origin + layer.start;
+    const to = from + layer.duration;
+    const edges = mode === "move" ? [from, to] : mode === "start" ? [from] : [to];
+    startSnappedDrag(e, layer.id, edges, (delta) => {
+      if (mode === "move") {
+        const start = clamp(layer.start + delta, 0, clipDuration - layer.duration);
+        onUpdateVideoLayer(el.id, { ...layer, start });
+      } else if (mode === "start") {
+        const end = layer.start + layer.duration;
+        const start = clamp(layer.start + delta, 0, end - MIN_LAYER_DURATION);
+        onUpdateVideoLayer(el.id, { ...layer, start, duration: end - start });
+      } else {
+        const duration = clamp(layer.duration + delta, MIN_LAYER_DURATION, clipDuration - layer.start);
+        onUpdateVideoLayer(el.id, { ...layer, duration });
       }
     });
   }
 
   // Les pistes audio sont globales au projet : leur position/durée se règlent sur la timeline
   // entière (elles peuvent couvrir plusieurs scènes), pas dans les bornes d'une scène.
-  function startAudioDrag(track: AudioTrack, mode: "move" | "resize", e: ReactPointerEvent) {
+  function startAudioDrag(track: AudioTrack, mode: Mode, e: ReactPointerEvent) {
     onSelectElement(track.id);
     const startStartTime = track.start_time;
     const startDuration = track.duration ?? Math.max(1, project.duration - track.start_time);
-    startHorizontalDrag(e, (deltaPx) => {
-      const deltaSec = deltaPx / pxPerSec;
+    const end = startStartTime + startDuration;
+    const edges = mode === "move" ? [startStartTime, end] : mode === "start" ? [startStartTime] : [end];
+    startSnappedDrag(e, track.id, edges, (delta) => {
       if (mode === "move") {
         const latestStart =
           project.duration - (track.duration === null ? MIN_DURATION : Math.min(startDuration, project.duration));
-        const newStart = Math.max(0, Math.min(latestStart, startStartTime + deltaSec));
+        const newStart = clamp(startStartTime + delta, 0, latestStart);
         onUpdateAudioTiming(track.id, newStart, track.duration === null ? null : startDuration);
+      } else if (mode === "start") {
+        onTrimAudio(track.id, trimAudioStart(track, clamp(startStartTime + delta, 0, end - MIN_DURATION)));
       } else {
-        const newDuration = Math.max(
-          MIN_DURATION,
-          Math.min(project.duration - startStartTime, startDuration + deltaSec),
-        );
+        const newDuration = clamp(startDuration + delta, MIN_DURATION, project.duration - startStartTime);
         onUpdateAudioTiming(track.id, startStartTime, newDuration);
       }
     });
@@ -290,10 +408,18 @@ function Timeline({
         <div className="timeline-labels">
           <div className="timeline-label-row timeline-label-scenes">{t("timeline.scenes")}</div>
           {visibleElements.map((el) => (
-            <div className="timeline-label-row" key={el.id}>
-              <span className="timeline-label-dot" style={{ background: COLOR_BY_TYPE[el.type] }} />
-              <span className="timeline-label-name">{el.name}</span>
-            </div>
+            <Fragment key={el.id}>
+              <div className="timeline-label-row">
+                <span className="timeline-label-dot" style={{ background: COLOR_BY_TYPE[el.type] }} />
+                <span className="timeline-label-name">{el.name}</span>
+              </div>
+              {el.type === "video" &&
+                el.layers?.map((layer) => (
+                  <div className="timeline-label-row timeline-layer-row" key={layer.id}>
+                    <span className="timeline-label-name">↳ {layerLabel(layer.effect, t, i18n.language)}</span>
+                  </div>
+                ))}
+            </Fragment>
           ))}
           {visibleAudioTracks.map((track) => (
             <div className="timeline-label-row" key={track.id}>
@@ -402,9 +528,14 @@ function Timeline({
               const tooLong =
                 el.type === "video" &&
                 !el.loop_video &&
-                exceedsMedia(el.video_offset, dur, el.playback_speed, mediaDuration(el.src));
-              return (
-                <div className="timeline-lane" key={el.id} onPointerDown={handleRulerPointerDown}>
+                exceedsMedia(
+                  el.video_offset,
+                  sourceElapsed(el.playback_speed, el.layers, dur),
+                  1,
+                  mediaDuration(el.src),
+                );
+              const clipLane = (
+                <div className="timeline-lane" onPointerDown={handleRulerPointerDown}>
                   <div
                     className={`timeline-clip${selectedElementIds.includes(el.id) ? " selected" : ""}${tooLong ? " beyond-media" : ""}`}
                     title={tooLong ? t("timeline.beyondMedia") : undefined}
@@ -417,6 +548,10 @@ function Timeline({
                         }
                       : {})}
                   >
+                    <span
+                      className="timeline-clip-trim"
+                      onPointerDown={(e) => startElementDrag(activeComp, el, "start", e)}
+                    />
                     <span className="timeline-clip-name">{el.name}</span>
                     <span
                       className="timeline-clip-resize"
@@ -424,6 +559,45 @@ function Timeline({
                     />
                   </div>
                 </div>
+              );
+              return (
+                <Fragment key={el.id}>
+                  {clipLane}
+                  {el.type === "video" &&
+                    el.layers?.map((layer) => (
+                      <div
+                        className="timeline-lane timeline-layer-row"
+                        key={layer.id}
+                        onPointerDown={handleRulerPointerDown}
+                      >
+                        <div
+                          className={`timeline-clip timeline-layer${selectedEffectId === layer.id ? " selected" : ""}`}
+                          style={{
+                            left: left + layer.start * pxPerSec,
+                            // Ce qui dépasse la fin du clip n'a pas d'effet : ce n'est pas dessiné.
+                            width: Math.max(6, Math.min(layer.duration, dur - layer.start) * pxPerSec - 2),
+                          }}
+                          onPointerDown={(e) =>
+                            startLayerDrag(el, activeComp.start_time + el.start_time, dur, layer, "move", e)
+                          }
+                        >
+                          <span
+                            className="timeline-clip-trim"
+                            onPointerDown={(e) =>
+                              startLayerDrag(el, activeComp.start_time + el.start_time, dur, layer, "start", e)
+                            }
+                          />
+                          <span className="timeline-clip-name">{layerLabel(layer.effect, t, i18n.language)}</span>
+                          <span
+                            className="timeline-clip-resize"
+                            onPointerDown={(e) =>
+                              startLayerDrag(el, activeComp.start_time + el.start_time, dur, layer, "resize", e)
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))}
+                </Fragment>
               );
             })}
 
@@ -447,6 +621,7 @@ function Timeline({
                       }
                     : {})}
                 >
+                  <span className="timeline-clip-trim" onPointerDown={(e) => startAudioDrag(track, "start", e)} />
                   <span className="timeline-clip-name">{track.name}</span>
                   <span className="timeline-clip-resize" onPointerDown={(e) => startAudioDrag(track, "resize", e)} />
                 </div>
@@ -454,6 +629,7 @@ function Timeline({
             );
           })}
 
+          {guide !== null && <div className="timeline-snap-guide" style={{ left: guide * pxPerSec }} />}
           <Playhead clock={clock} pxPerSec={pxPerSec} onPointerDown={handleRulerPointerDown} />
         </div>
       </div>

@@ -8,7 +8,11 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 /** Déplacement (px) en dessous duquel un appui reste un clic : aucun changement n'est émis. */
 export const DRAG_THRESHOLD_PX = 3;
 
-export function startHorizontalDrag(e: ReactPointerEvent, onMove: (deltaPx: number) => void) {
+export function startHorizontalDrag(
+  e: ReactPointerEvent,
+  onMove: (deltaPx: number, event: PointerEvent) => void,
+  onEnd?: () => void,
+) {
   e.stopPropagation();
   e.preventDefault();
   const startX = e.clientX;
@@ -24,12 +28,13 @@ export function startHorizontalDrag(e: ReactPointerEvent, onMove: (deltaPx: numb
     // Un clic avec micro-mouvement ne doit pas modifier le projet (entrée d'annulation inutile).
     if (!moved && Math.abs(delta) <= DRAG_THRESHOLD_PX) return;
     moved = true;
-    onMove(delta);
+    onMove(delta, ev);
   }
   function up() {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", up);
+    onEnd?.();
   }
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);

@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Type, Video, Image, Music, Shapes } from "lucide-react";
+import { Type, Video, Image, Music, Shapes, Sparkles } from "lucide-react";
 import type { LeftTab } from "./types";
 
 const CATEGORIES: { id: LeftTab; labelKey: string; icon: typeof Type }[] = [
@@ -8,6 +8,7 @@ const CATEGORIES: { id: LeftTab; labelKey: string; icon: typeof Type }[] = [
   { id: "image", labelKey: "rail.image", icon: Image },
   { id: "audio", labelKey: "rail.audio", icon: Music },
   { id: "shape", labelKey: "rail.shape", icon: Shapes },
+  { id: "effects", labelKey: "rail.effects", icon: Sparkles },
 ];
 
 interface Props {

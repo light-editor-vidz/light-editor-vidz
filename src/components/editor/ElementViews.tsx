@@ -1,6 +1,17 @@
-import { syncMedia } from "../../lib/mediaSync";
+import { PAUSED_TOLERANCE_SECONDS, syncMedia } from "../../lib/mediaSync";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { useTabActive } from "../../lib/menuBridge";
 import { VIGNETTE_GRADIENT, videoEffectsStyle } from "../../lib/videoFx";
+import {
+  boltPaths,
+  presetShapes,
+  type ActiveEffects,
+  type Shape,
+  effectsAt,
+  motionOf,
+  sourceElapsed,
+  speedAt,
+} from "../../lib/videoLayers";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { Element } from "../../bindings/Element";
@@ -238,10 +249,65 @@ export const ImageElementView = memo(function ImageElementView({
   );
 });
 
+/** Flash et éclair d'un calque d'effet, par-dessus la vidéo (`draw_overlay` à l'export). */
+function LayerOverlay({ shapes, flash, bolt }: Pick<ActiveEffects, "flash" | "bolt"> & { shapes: Shape[] }) {
+  if (shapes.length === 0 && flash <= 0 && !bolt) return null;
+  const strokes: [string, number][] = [
+    ["rgba(140,180,255,0.59)", 14],
+    ["#fff", 4],
+  ];
+  return (
+    <svg
+      className="video-layer-overlay"
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
+    >
+      {shapes.map((shape, i) => {
+        const points = shape.points.map(([x, y]) => `${x * 100},${y * 100}`).join(" ");
+        const color = `rgb(${shape.color.join(",")})`;
+        return shape.width === null ? (
+          <polygon key={i} points={points} fill={color} opacity={shape.alpha} />
+        ) : (
+          <polyline
+            key={i}
+            points={points}
+            fill="none"
+            stroke={color}
+            opacity={shape.alpha}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+            style={{ strokeWidth: units(shape.width) }}
+          />
+        );
+      })}
+      {flash > 0 && <rect width="100" height="100" fill="#fff" opacity={flash} />}
+      {bolt &&
+        strokes.map(([color, width]) =>
+          boltPaths(bolt.x, bolt.variant).map((points, i) => (
+            <polyline
+              key={`${width}-${i}`}
+              points={points.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
+              fill="none"
+              stroke={color}
+              vectorEffect="non-scaling-stroke"
+              style={{ strokeWidth: units(width) }}
+            />
+          )),
+        )}
+    </svg>
+  );
+}
+
 interface VideoViewProps {
   element: Extract<Element, { type: "video" }>;
   projectDir: string;
   localTime: number;
+  /** Durée du clip sur la timeline (résolue) : les calques d'effet s'y rapportent. */
+  clipDuration?: number;
+  /** Hauteur / largeur du projet : les dessins des effets gardent leurs proportions. */
+  aspect?: number;
   playing: boolean;
   panTransform: string;
 }
@@ -252,7 +318,15 @@ export const VideoElementView = memo(function VideoElementView(props: VideoViewP
   return <VideoElementBody key={props.element.chroma_key ? "keyed" : "plain"} {...props} />;
 });
 
-function VideoElementBody({ element, projectDir, localTime, playing, panTransform }: VideoViewProps) {
+function VideoElementBody({
+  element,
+  projectDir,
+  localTime,
+  clipDuration = Infinity,
+  aspect = 9 / 16,
+  playing,
+  panTransform,
+}: VideoViewProps) {
   const tabActive = useTabActive();
   const ref = useRef<HTMLVideoElement>(null);
   const [mediaError, setError] = useState<{ code: number; message: string } | null>(null);
@@ -268,6 +342,17 @@ function VideoElementBody({ element, projectDir, localTime, playing, panTransfor
   const [keyingFailed, setKeyingFailed] = useState(false);
   const onKeyingUnavailable = useCallback(() => setKeyingFailed(true), []);
   const keyed = !!element.chroma_key && !keyingFailed;
+  const clipTime = Math.max(0, localTime - element.start_time);
+  const effects = effectsAt(element.layers, clipTime, clipDuration);
+  const speed = speedAt(element.playback_speed, element.layers, clipTime);
+  const frozen = speed === 0;
+  const colorFilter = effects.colorFilter ?? element.color_filter;
+  // Zoom et secousse d'un calque par-dessus le Ken Burns, comme à l'export.
+  const motion = motionOf(effects);
+  const transform =
+    motion.scale > 1
+      ? `translate(${motion.x}%, ${motion.y}%) scale(${motion.scale}) ${panTransform}`.trim()
+      : panTransform || undefined;
 
   // Un échec de chargement du repli blob est affiché comme erreur de décodage.
   const error = blobError ? { code: 0, message: blobError } : mediaError;
@@ -276,39 +361,24 @@ function VideoElementBody({ element, projectDir, localTime, playing, panTransfor
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
-    video.playbackRate = element.playback_speed > 0.01 ? element.playback_speed : 1;
+    // À 0 (arrêt sur image), la vidéo est mise en pause plus bas.
+    if (speed > 0) video.playbackRate = speed;
     // Le volume et le muet de l'élément s'appliquent aussi en preview (même comportement
     // qu'à l'export).
     video.volume = Math.min(1, Math.max(0, element.volume));
     video.muted = element.muted || element.volume <= 0.001;
-  }, [element.playback_speed, element.volume, element.muted, mediaSrc]);
+  }, [speed, element.volume, element.muted, mediaSrc]);
 
-  // Lecture / pause : seulement quand `playing` change ou quand la source arrive.
-  useEffect(() => {
-    const video = ref.current;
-    if (!video) return;
-    if (playing && !video.ended) {
-      video.play().catch((e: unknown) => {
-        // Une pause qui interrompt un démarrage n'est pas un refus : relancer la lecture ici la
-        // ferait continuer alors que l'éditeur est en pause.
-        if ((e as DOMException | null)?.name === "AbortError") return;
-        // Politique d'autoplay : si la lecture avec son est refusée, rejouer en muet plutôt
-        // que de figer la vidéo.
-        video.muted = true;
-        video.play().catch(() => {});
-      });
-    } else {
-      video.pause();
-    }
-  }, [playing, mediaSrc]);
+  const seekWaiting = useRef(false);
+  const handleSeeked = (video: HTMLVideoElement) => {
+    if (!seekWaiting.current) return;
+    seekWaiting.current = false;
+    if (!playing) syncMedia(video, sourceTarget(video), false, speed);
+  };
 
-  // Synchronisation de la position sur l'horloge de l'éditeur (à chaque image : un test de
-  // dérive ; voir `syncMedia` pour les seuils).
-  useEffect(() => {
-    const video = ref.current;
-    if (!video) return;
-    const speed = element.playback_speed > 0.01 ? element.playback_speed : 1;
-    let targetTime = Math.max(0, localTime - element.start_time) * speed + element.video_offset;
+  /** La position dans la source qui correspond à l'horloge de l'éditeur. */
+  const sourceTarget = useStableCallback((video: HTMLVideoElement) => {
+    let targetTime = sourceElapsed(element.playback_speed, element.layers, clipTime) + element.video_offset;
     // Une fois la source vidéo épuisée (élément plus long que la source), soit on boucle
     // (retour au point d'entrée `video_offset`), soit on fige sur la dernière frame — sans quoi
     // `currentTime` continue de dépasser `duration`, ce que le navigateur clamp en boucle et
@@ -322,7 +392,48 @@ function VideoElementBody({ element, projectDir, localTime, playing, panTransfor
           : sourceDuration - 0.05;
       targetTime = Math.max(0, targetTime);
     }
-    syncMedia(video, targetTime, playing && !video.ended, speed);
+    return targetTime;
+  });
+
+  // Lecture / pause : seulement quand `playing` change ou quand la source arrive.
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    if (playing) {
+      // Se placer avant de démarrer : après un ralenti, la vidéo est arrêtée au milieu de sa source
+      // et repartirait un instant de là avant de revenir au début.
+      const target = sourceTarget(video);
+      // Se placer lève aussi l'état « terminée » d'une source jouée jusqu'au bout.
+      if (Math.abs(video.currentTime - target) > PAUSED_TOLERANCE_SECONDS) video.currentTime = target;
+    }
+    if (playing && !frozen && !video.ended) {
+      video.play().catch((e: unknown) => {
+        // Une pause qui interrompt un démarrage n'est pas un refus : relancer la lecture ici la
+        // ferait continuer alors que l'éditeur est en pause.
+        if ((e as DOMException | null)?.name === "AbortError") return;
+        // Politique d'autoplay : si la lecture avec son est refusée, rejouer en muet plutôt
+        // que de figer la vidéo.
+        video.muted = true;
+        video.play().catch(() => {});
+      });
+    } else {
+      video.pause();
+    }
+  }, [playing, frozen, mediaSrc, sourceTarget]);
+
+  // Synchronisation de la position sur l'horloge de l'éditeur (à chaque image : un test de
+  // dérive ; voir `syncMedia` pour les seuils).
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    // En pause (glissement de la tête de lecture), un nouveau saut annulerait celui en cours avant
+    // que son image ne s'affiche : on attend la fin du premier, puis on va à la dernière position.
+    if (!playing && video.seeking) {
+      seekWaiting.current = true;
+      return;
+    }
+    const targetTime = sourceTarget(video);
+    syncMedia(video, targetTime, playing && !frozen && !video.ended, speed);
   }, [
     localTime,
     playing,
@@ -330,20 +441,31 @@ function VideoElementBody({ element, projectDir, localTime, playing, panTransfor
     element.start_time,
     element.video_offset,
     element.playback_speed,
+    element.layers,
     element.loop_video,
+    clipTime,
+    speed,
+    frozen,
+    sourceTarget,
   ]);
 
   return (
-    <div style={mediaFrameStyle(element)}>
+    <div
+      style={{
+        ...mediaFrameStyle(element),
+        ...(effects.blur > 0 ? { filter: `blur(${units(effects.blur)})` } : {}),
+      }}
+    >
       <video
         ref={ref}
+        onSeeked={(e) => handleSeeked(e.currentTarget)}
         crossOrigin={element.chroma_key ? "anonymous" : undefined}
         src={mediaSrc ?? undefined}
         style={{
           ...mediaFit(element.fit_mode),
-          ...videoEffectsStyle(element),
+          ...videoEffectsStyle({ color_filter: colorFilter, crop: element.crop }),
           pointerEvents: "none",
-          transform: panTransform || undefined,
+          transform,
           // Détourée, la vidéo ne sert plus que de source : le canvas la montre.
           ...(keyed ? { position: "absolute", opacity: 0 } : {}),
         }}
@@ -368,17 +490,22 @@ function VideoElementBody({ element, projectDir, localTime, playing, panTransfor
           videoRef={ref}
           chromaKey={element.chroma_key!}
           crop={element.crop}
-          colorFilter={element.color_filter}
+          colorFilter={colorFilter}
           onUnavailable={onKeyingUnavailable}
-          style={{ ...mediaFit(element.fit_mode), pointerEvents: "none", transform: panTransform || undefined }}
+          style={{ ...mediaFit(element.fit_mode), pointerEvents: "none", transform }}
         />
       )}
+      <LayerOverlay
+        shapes={presetShapes(element.layers, clipTime, clipDuration, element.width / (element.height * aspect))}
+        flash={effects.flash}
+        bolt={effects.bolt}
+      />
       {keyingFailed && element.chroma_key && (
         <div className="video-keying-notice" role="status">
           {t("canvas.chromaUnavailable")}
         </div>
       )}
-      {!keyed && element.color_filter === "vignette" && (
+      {!keyed && colorFilter === "vignette" && (
         <div
           className="video-vignette"
           style={{ position: "absolute", inset: 0, pointerEvents: "none", background: VIGNETTE_GRADIENT }}

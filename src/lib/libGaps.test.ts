@@ -193,8 +193,8 @@ describe("startHorizontalDrag", () => {
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 150, buttons: 1 }));
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 60, buttons: 1 }));
 
-    expect(onMove).toHaveBeenNthCalledWith(1, 50);
-    expect(onMove).toHaveBeenNthCalledWith(2, -40);
+    expect(onMove).toHaveBeenNthCalledWith(1, 50, expect.anything());
+    expect(onMove).toHaveBeenNthCalledWith(2, -40, expect.anything());
     window.dispatchEvent(new PointerEvent("pointerup"));
   });
 
@@ -207,8 +207,8 @@ describe("startHorizontalDrag", () => {
 
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 110, buttons: 1 }));
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 101, buttons: 1 }));
-    expect(onMove).toHaveBeenNthCalledWith(1, 10);
-    expect(onMove).toHaveBeenNthCalledWith(2, 1);
+    expect(onMove).toHaveBeenNthCalledWith(1, 10, expect.anything());
+    expect(onMove).toHaveBeenNthCalledWith(2, 1, expect.anything());
     window.dispatchEvent(new PointerEvent("pointerup"));
   });
 

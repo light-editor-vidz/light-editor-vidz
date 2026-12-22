@@ -124,6 +124,23 @@ describe("AudioPlayer", () => {
     expect(play).toHaveBeenCalled();
   });
 
+  it("goes silent at the end of the clip and of the file, without looping the tail", async () => {
+    const clock = createPlaybackClock(0.5);
+    render(<AudioPlayer project={project([track({ duration: 3 })])} projectDir="/p" clock={clock} playing />);
+    await act(async () => {});
+    // Fichier de 1 s dans un clip de 3 s.
+    Object.defineProperty(audios()[0], "duration", { configurable: true, value: 1 });
+    pause.mockClear();
+    act(() => clock.set(2));
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(audios()[0].currentTime).not.toBe(2);
+    play.mockClear();
+    act(() => clock.set(0.2));
+    expect(play).toHaveBeenCalledTimes(1);
+    act(() => clock.set(3.5));
+    expect(pause).toHaveBeenCalledTimes(2);
+  });
+
   it("pauses a track the playhead has not reached", async () => {
     await renderPlayer([track({ start_time: 10 })], 5, true);
 

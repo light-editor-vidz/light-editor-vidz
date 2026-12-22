@@ -35,6 +35,9 @@ use crate::model::{
 use crate::timeline::{is_element_active, resolve_active_compositions};
 use crate::video::{probe_video, VideoProbe, VideoStream};
 use crate::video_fx::{effective_size, element_filter_chain, VideoCrop};
+use crate::video_layers::{
+    bolt_paths, effects_at, preset_shapes, source_elapsed, LayerEffect, Shape, MAX_ZOOM,
+};
 use cosmic_text::{
     Attrs, Buffer, Color as CosmicColor, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
 };
@@ -459,9 +462,9 @@ struct VideoFx {
 type FxSignature = (Option<String>, Option<VideoCrop>, Option<Box<ChromaKey>>);
 
 impl VideoFx {
-    fn of(el: &crate::model::VideoElement) -> Self {
+    fn of(el: &crate::model::VideoElement, color_filter: Option<&str>) -> Self {
         let crop = el.crop.map(VideoCrop::clamped);
-        let chain = element_filter_chain(crop, el.color_filter.as_deref());
+        let chain = element_filter_chain(crop, color_filter);
         let plain = element_filter_chain(crop, None);
         let filtered = chain != plain;
         let keyer = el
@@ -1251,13 +1254,27 @@ impl FrameRenderer {
                         local_element_time,
                         active_duration,
                     );
-                    let speed = if video_el.playback_speed > 0.01 {
-                        video_el.playback_speed
-                    } else {
-                        1.0
+                    let local_video_time = source_elapsed(
+                        video_el.playback_speed,
+                        &video_el.layers,
+                        local_element_time,
+                    ) + video_el.video_offset;
+                    let effects = effects_at(&video_el.layers, local_element_time, active_duration);
+                    let color_filter = effects
+                        .color_filter
+                        .map(str::to_string)
+                        .or_else(|| video_el.color_filter.clone());
+                    // Zoom d'un calque par-dessus le Ken Burns : mêmes transforms que la preview.
+                    let (scale, move_x, move_y) = effects.motion();
+                    let pan = (
+                        scale * pan.0,
+                        scale * pan.1 + move_x,
+                        scale * pan.2 + move_y,
+                    );
+                    let ctx = DrawCtx {
+                        blur_px: ctx.blur_px + effects.blur as f32 * unit,
+                        ..ctx
                     };
-                    let local_video_time =
-                        local_element_time.max(0.0) * speed + video_el.video_offset;
                     let style = MediaStyle {
                         corner_radius: video_el.corner_radius,
                         border_color: video_el.border_color.as_deref(),
@@ -1267,20 +1284,33 @@ impl FrameRenderer {
                     let inner = inner_size(&ctx, &style);
                     // Un seul seuil de réduction par flux : le zoom Ken Burns peut agrandir
                     // l'image, on garde de la marge (x2) avant de réduire à la taille affichée.
-                    let key = format!("{}/{}", composition.id, base.id);
+                    // Un flux par filtre : un calque de couleur a sa propre chaîne ffmpeg.
+                    let key = match effects.color_filter {
+                        Some(filter) => format!("{}/{}/{filter}", composition.id, base.id),
+                        None => format!("{}/{}", composition.id, base.id),
+                    };
+                    // La résolution de décodage doit suffire au plus fort zoom du clip.
+                    let max_zoom = video_el
+                        .layers
+                        .iter()
+                        .filter_map(|l| match l.effect {
+                            LayerEffect::Zoom { scale, .. } => Some(scale.clamp(1.0, MAX_ZOOM)),
+                            _ => None,
+                        })
+                        .fold(1.0, f64::max) as f32;
                     let frame_scale = |orig: (u32, u32)| {
                         let s = fit_scale(video_el.fit_mode, inner, orig, 1.0);
-                        (s.0.max(s.1) * 2.0).min(1.0)
+                        (s.0.max(s.1) * 2.0 * max_zoom).min(1.0)
                     };
                     let signature: FxSignature = (
-                        video_el.color_filter.clone(),
+                        color_filter.clone(),
                         video_el.crop,
                         video_el.chroma_key.clone(),
                     );
                     let fx = match self.fx_cache.get(&key) {
                         Some((cached, fx)) if *cached == signature => fx.clone(),
                         _ => {
-                            let fx = VideoFx::of(video_el);
+                            let fx = VideoFx::of(video_el, color_filter.as_deref());
                             self.fx_cache.insert(key.clone(), (signature, fx.clone()));
                             fx
                         }
@@ -1316,6 +1346,14 @@ impl FrameRenderer {
                         // Repli si ffmpeg est indisponible ou si la source est illisible.
                         draw_placeholder(scene, video_el.background_color.as_deref(), &ctx);
                     }
+                    let (inner_w, inner_h) = inner;
+                    let shapes = preset_shapes(
+                        &video_el.layers,
+                        local_element_time,
+                        active_duration,
+                        f64::from(inner_w / inner_h.max(1.0)),
+                    );
+                    draw_overlay(scene, &ctx, &style, &shapes, effects.flash, effects.bolt);
                 }
             }
         }
@@ -2128,6 +2166,119 @@ fn draw_bitmap(
     }
 }
 
+/// Flash et éclair d'un calque d'effet, par-dessus la vidéo, dans sa zone de contenu.
+fn draw_overlay(
+    scene: &mut Pixmap,
+    ctx: &DrawCtx,
+    style: &MediaStyle,
+    shapes: &[Shape],
+    flash: f64,
+    bolt: Option<(f64, u32)>,
+) {
+    if shapes.is_empty() && flash <= 0.0 && bolt.is_none() {
+        return;
+    }
+    let border = style.border_px(ctx.unit);
+    let (w, h) = inner_size(ctx, style);
+    if w < 1.0 || h < 1.0 {
+        return;
+    }
+    let Some(mut pixmap) = Pixmap::new(w.ceil() as u32, h.ceil() as u32) else {
+        return;
+    };
+    let radius = style.corner_radius.unwrap_or(0.0) as f32 * ctx.unit;
+    let mut pb = PathBuilder::new();
+    rounded_rect_path(&mut pb, 0.0, 0.0, w, h, (radius - border).max(0.0));
+    let Some(area) = pb.finish() else {
+        return;
+    };
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Default::default()
+    };
+    // Rien ne dépasse des coins arrondis.
+    let mask = Mask::new(pixmap.width(), pixmap.height()).map(|mut mask| {
+        mask.fill_path(&area, FillRule::Winding, true, Transform::identity());
+        mask
+    });
+    for shape in shapes {
+        let mut pb = PathBuilder::new();
+        for (i, (px, py)) in shape.points.iter().enumerate() {
+            let (px, py) = (*px as f32 * w, *py as f32 * h);
+            if i == 0 {
+                pb.move_to(px, py);
+            } else {
+                pb.line_to(px, py);
+            }
+        }
+        if shape.width.is_none() {
+            pb.close();
+        }
+        let Some(path) = pb.finish() else {
+            continue;
+        };
+        let alpha = (shape.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        paint.set_color_rgba8(shape.color[0], shape.color[1], shape.color[2], alpha);
+        match shape.width {
+            Some(width) => {
+                let stroke = tiny_skia::Stroke {
+                    width: width as f32 * ctx.unit,
+                    line_cap: tiny_skia::LineCap::Round,
+                    line_join: tiny_skia::LineJoin::Round,
+                    ..Default::default()
+                };
+                pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), mask.as_ref());
+            }
+            None => pixmap.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                mask.as_ref(),
+            ),
+        }
+    }
+    if flash > 0.0 {
+        paint.set_color_rgba8(255, 255, 255, (flash.min(1.0) * 255.0).round() as u8);
+        pixmap.fill_path(
+            &area,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    if let Some((x, variant)) = bolt {
+        // Un halo bleuté puis un cœur blanc, aux mêmes largeurs que l'aperçu.
+        for (width, color) in [(14.0, [140, 180, 255, 150]), (4.0, [255, 255, 255, 255])] {
+            paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
+            let stroke = tiny_skia::Stroke {
+                width: width * ctx.unit,
+                ..Default::default()
+            };
+            for points in bolt_paths(x, variant) {
+                let mut pb = PathBuilder::new();
+                for (i, (px, py)) in points.into_iter().enumerate() {
+                    let (px, py) = (px as f32 * w, py as f32 * h);
+                    if i == 0 {
+                        pb.move_to(px, py);
+                    } else {
+                        pb.line_to(px, py);
+                    }
+                }
+                if let Some(path) = pb.finish() {
+                    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+                }
+            }
+        }
+    }
+    let layer = Layer {
+        pixmap,
+        origin: (border, border),
+    };
+    composite_layer(scene, &layer, ctx);
+}
+
 /// Le calque (fond, image ajustée et rognée, bordure, flou) d'une image ou d'une frame vidéo.
 fn render_bitmap_layer(
     bitmap: Bitmap,
@@ -2170,7 +2321,10 @@ fn render_bitmap_layer(
         // conteneur pour contain/cover/stretch, mais l'image elle-même (dimensions mises à
         // l'échelle) pour fit-width et fit-height, où l'une des dimensions suit l'image.
         let (pan_w, pan_h) = match fit_mode {
-            FitMode::FitWidth | FitMode::FitHeight => (scaled_w, scaled_h),
+            // La boîte de l'<img> avant sa transformation : sans l'échelle du zoom.
+            FitMode::FitWidth | FitMode::FitHeight => {
+                (scaled_w / pan_scale as f32, scaled_h / pan_scale as f32)
+            }
             _ => (inner_w, inner_h),
         };
         let offset_x = inner_x + (inner_w - scaled_w) / 2.0 + (pan_dx_pct / 100.0) as f32 * pan_w;
@@ -2271,6 +2425,7 @@ fn draw_placeholder(scene: &mut Pixmap, background: Option<&str>, ctx: &DrawCtx)
 mod tests {
     use super::*;
     use crate::model::*;
+    use crate::video_layers::{Preset, VideoLayer};
 
     fn base(id: &str, x: f64, y: f64, width: f64, height: f64) -> ElementBase {
         ElementBase {
@@ -2341,6 +2496,7 @@ mod tests {
             color_filter: None,
             subtitles: None,
             crop: None,
+            layers: vec![],
             chroma_key: None,
         }
     }
@@ -3269,6 +3425,203 @@ mod tests {
             "pixel attendu rouge, obtenu {pixel:?}"
         );
         assert!(renderer.missing_media.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn layered_video(src: &str, start: f64, duration: f64, effect: LayerEffect) -> Project {
+        let mut element = video("v1", src);
+        element.layers = vec![VideoLayer {
+            id: "l".into(),
+            start,
+            duration,
+            effect,
+        }];
+        project_with(100, 100, 3.0, vec![Element::Video(element)])
+    }
+
+    /// 3 s : rouge, puis vert à partir de 1 s, puis bleu à partir de 2 s.
+    fn make_three_colour_video(dir: &Path) {
+        let status = std::process::Command::new(crate::ffmpeg_path::ffmpeg_binary())
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=c=red:s=64x64:d=1:r=10[a];color=c=0x00ff00:s=64x64:d=1:r=10[b];color=c=blue:s=64x64:d=1:r=10[c];[a][b][c]concat=n=3")
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(dir.join("video.mp4"))
+            .status()
+            .expect("ffmpeg doit être disponible");
+        assert!(status.success());
+    }
+
+    fn centre(renderer: &mut FrameRenderer, project: &Project, dir: &Path, t: f64) -> [u8; 3] {
+        let p = renderer
+            .render_frame(project, dir, t)
+            .pixel(50, 50)
+            .unwrap();
+        [p.red(), p.green(), p.blue()]
+    }
+
+    #[test]
+    fn a_colour_layer_greys_only_its_own_time_range() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = temp_dir("layercolour");
+        make_test_video(&dir, "red", "64x64", 3);
+        let filter = "grayscale".to_string();
+        let project = layered_video("video.mp4", 1.0, 1.0, LayerEffect::Color { filter });
+        let mut renderer = FrameRenderer::new();
+        for (t, grey) in [(0.5, false), (1.0, true), (1.5, true), (2.0, false)] {
+            let [r, g, _] = centre(&mut renderer, &project, &dir, t);
+            assert_eq!(r.abs_diff(g) < 10, grey, "t={t}: {r} {g}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_motion_layer_shows_an_earlier_source_frame() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = temp_dir("layerspeed");
+        make_three_colour_video(&dir);
+        // Ralenti ×0,5 de 1 s à 3 s : la source à 2,6 s de clip n'est qu'à 1,8 s (vert, pas bleu).
+        let project = layered_video("video.mp4", 1.0, 2.0, LayerEffect::Speed { factor: 0.5 });
+        let mut renderer = FrameRenderer::new();
+        for (t, channel) in [(0.5, 0), (1.5, 1), (2.6, 1)] {
+            let pixel = centre(&mut renderer, &project, &dir, t);
+            assert!(pixel[channel] > 150, "t={t}: {pixel:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zoom_and_blur_layers_change_the_picture_only_in_their_range() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = temp_dir("layerzoom");
+        // Moitié gauche rouge, moitié droite bleue.
+        let status = std::process::Command::new(crate::ffmpeg_path::ffmpeg_binary())
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=c=red:s=32x64:d=3:r=10[a];color=c=blue:s=32x64:d=3:r=10[b];[a][b]hstack")
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(dir.join("video.mp4"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pixel = |project: &Project, t: f64, x: u32| {
+            let p = FrameRenderer::new()
+                .render_frame(project, &dir, t)
+                .pixel(x, 50)
+                .unwrap();
+            (p.red(), p.blue())
+        };
+        // La boîte par défaut de `video()` couvre tout le canvas de 100 px.
+        let zoom = layered_video(
+            "video.mp4",
+            1.0,
+            1.0,
+            LayerEffect::Zoom {
+                scale: 2.0,
+                x: 0.0,
+                y: 0.5,
+            },
+        );
+        let (red, blue) = pixel(&zoom, 0.5, 75);
+        assert!(blue > 150 && red < 100, "sans zoom : {red} {blue}");
+        let (red, blue) = pixel(&zoom, 1.5, 75);
+        assert!(red > 150 && blue < 100, "zoomé à gauche : {red} {blue}");
+
+        let blur = layered_video("video.mp4", 1.0, 1.0, LayerEffect::Blur { radius: 40.0 });
+        let (red, blue) = pixel(&blur, 0.5, 52);
+        assert!(red < 40 && blue > 200, "net : {red} {blue}");
+        let (red, blue) = pixel(&blur, 1.5, 52);
+        assert!(red > 40 && blue < 220, "flou : {red} {blue}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flash_lightning_and_shake_layers_change_the_picture_only_in_their_range() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = temp_dir("layerimpact");
+        make_test_video(&dir, "red", "64x64", 3);
+        let mut renderer = FrameRenderer::new();
+
+        let flash = layered_video("video.mp4", 1.0, 1.0, LayerEffect::Flash { strength: 1.0 });
+        assert!(centre(&mut renderer, &flash, &dir, 0.5)[1] < 60);
+        assert!(centre(&mut renderer, &flash, &dir, 1.0)[1] > 240);
+        assert!(centre(&mut renderer, &flash, &dir, 2.5)[1] < 60);
+
+        // Le trait part du haut, au milieu : blanc à cet endroit pendant le calque seulement.
+        let bolt = layered_video("video.mp4", 1.0, 1.0, LayerEffect::Lightning { x: 0.5 });
+        let top = |renderer: &mut FrameRenderer, t: f64| {
+            renderer
+                .render_frame(&bolt, &dir, t)
+                .pixel(50, 1)
+                .unwrap()
+                .green()
+        };
+        assert!(top(&mut renderer, 0.5) < 60);
+        assert!(top(&mut renderer, 1.0) > 100);
+
+        // La secousse agrandit assez l'image pour ne jamais montrer de bord.
+        let shake = layered_video(
+            "video.mp4",
+            1.0,
+            1.0,
+            LayerEffect::Shake { intensity: 10.0 },
+        );
+        for t in [1.0, 1.1, 1.3, 1.7] {
+            let frame = renderer.render_frame(&shake, &dir, t);
+            for (x, y) in [(0, 0), (99, 0), (0, 99), (99, 99)] {
+                assert!(frame.pixel(x, y).unwrap().red() > 150, "t={t} {x},{y}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_drawn_preset_changes_the_exported_picture() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = temp_dir("layerpresets");
+        make_test_video(&dir, "0x404080", "64x64", 2);
+        let mut renderer = FrameRenderer::new();
+        let plain = project_with(
+            200,
+            200,
+            2.0,
+            vec![Element::Video(video("v1", "video.mp4"))],
+        );
+        let before = renderer.render_frame(&plain, &dir, 1.0);
+        use Preset::*;
+        for preset in [
+            Strobe, FadeIn, FadeOut, WhiteOut, Glitch, Vhs, Cinema, Neon, Snow, Rain, Confetti,
+            Bubbles, Hearts, Sparkles,
+        ] {
+            let mut project = layered_video(
+                "video.mp4",
+                0.0,
+                2.0,
+                LayerEffect::Preset {
+                    preset,
+                    strength: 1.0,
+                },
+            );
+            (project.width, project.height) = (200, 200);
+            let after = renderer.render_frame(&project, &dir, 1.0);
+            let changed = before
+                .pixels()
+                .iter()
+                .zip(after.pixels())
+                .filter(|(a, b)| {
+                    a.red().abs_diff(b.red()) > 20 || a.green().abs_diff(b.green()) > 20
+                })
+                .count();
+            assert!(changed > 100, "{preset:?}: {changed} pixels");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

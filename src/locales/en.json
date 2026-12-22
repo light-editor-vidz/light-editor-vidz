@@ -108,7 +108,8 @@
     "video": "Videos",
     "image": "Images",
     "audio": "Audio",
-    "shape": "Shapes"
+    "shape": "Shapes",
+    "effects": "Effects"
   },
   "editMenu": {
     "edit": "Edit"
@@ -125,6 +126,7 @@
     "applied": "New version applied."
   },
   "library": {
+    "gifBadge": "GIF",
     "doubleClickToAdd": "DOUBLE-CLICK TO ADD",
     "editAsset": "Edit in its own tab",
     "searchPlaceholder": "Search…",
@@ -391,6 +393,53 @@
     "next": "Next",
     "restart": "Back to start"
   },
+  "videoLayers": {
+    "shake": "Shake",
+    "flash": "Flash",
+    "lightning": "Lightning",
+    "title": "Effect layers",
+    "hint": "Linked to this video, added from the Effects tab. Times count from the start of the clip; it keeps its length.",
+    "remove": "Delete layer",
+    "start": "Start (s)",
+    "duration": "Duration (s)",
+    "speed": "Speed",
+    "color": "Color filter",
+    "zoom": "Zoom",
+    "blur": "Blur",
+    "factor": "Speed multiplier",
+    "filter": "Filter",
+    "scale": "Magnification",
+    "focusX": "Horizontal center",
+    "focusY": "Vertical center",
+    "radius": "Strength",
+    "noVideo": "Select a video of the scene to add an effect to it.",
+    "freeze": "Freeze frame",
+    "punch": "Punch zoom",
+    "heartbeat": "Heartbeat",
+    "bounce": "Bounce",
+    "strobe": "Strobe",
+    "fadeIn": "Fade from black",
+    "fadeOut": "Fade to black",
+    "whiteOut": "Fade to white",
+    "glitch": "Glitch",
+    "vhs": "VHS",
+    "cinema": "Cinema bars",
+    "neon": "Neon frame",
+    "snow": "Snow",
+    "rain": "Rain",
+    "confetti": "Confetti",
+    "bubbles": "Bubbles",
+    "hearts": "Hearts",
+    "sparkles": "Sparkles",
+    "category": {
+      "speed": "Speed",
+      "motion": "Motion",
+      "light": "Light",
+      "style": "Style",
+      "decor": "Overlays",
+      "color": "Color"
+    }
+  },
   "timeline": {
     "scenes": "Scenes",
     "split": "Split",
@@ -403,7 +452,8 @@
     "deleteScene": "Delete scene",
     "duplicateScene": "Duplicate scene",
     "renameSceneHint": "Double-click to rename",
-    "beyondMedia": "This clip is longer than its media"
+    "beyondMedia": "This clip is longer than its media",
+    "confirmDeleteScene": "The scene “{{name}}” is not empty. Delete it with everything it contains?"
   },
   "loudness": {
     "label": "Loudness",

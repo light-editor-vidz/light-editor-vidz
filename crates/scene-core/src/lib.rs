@@ -17,4 +17,5 @@ pub mod raster;
 pub mod timeline;
 pub mod video;
 pub mod video_fx;
+pub mod video_layers;
 pub mod voice;

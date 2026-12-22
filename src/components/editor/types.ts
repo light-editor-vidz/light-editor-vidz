@@ -1,1 +1,1 @@
-export type LeftTab = "text" | "video" | "image" | "audio" | "shape";
+export type LeftTab = "text" | "video" | "image" | "audio" | "shape" | "effects";

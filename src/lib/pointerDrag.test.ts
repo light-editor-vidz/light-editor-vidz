@@ -13,7 +13,7 @@ describe("startHorizontalDrag", () => {
     const onMove = vi.fn();
     startHorizontalDrag(press(100), onMove);
     move(130, 1);
-    expect(onMove).toHaveBeenCalledWith(30);
+    expect(onMove).toHaveBeenCalledWith(30, expect.anything());
     window.dispatchEvent(new PointerEvent("pointerup"));
   });
 

@@ -17,6 +17,7 @@ describe("CategoryRail", () => {
       "Images",
       "Audio",
       "Shapes",
+      "Effects",
     ]);
   });
 

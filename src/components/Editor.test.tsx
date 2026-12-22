@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { listAssets, loadProject, newProject, pickTextFile, saveProject, takeProjectRecovery } from "../lib/commands";
 import { createTitleElement, createVideoElement } from "../lib/elements";
 import type { Project } from "../bindings/Project";
@@ -10,11 +10,12 @@ import type { AudioTrack } from "../bindings/AudioTrack";
 import Editor from "./Editor";
 import { inertBridge } from "../lib/menuBridge";
 import { preloadMedia } from "../lib/mediaCache";
+import { reportMediaDuration } from "../lib/mediaDurations";
 
 /** What the menu bar would trigger: the actions the editor registered. */
 const menu = () => inertBridge.actions.current;
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn(), ask: vi.fn() }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(() => Promise.resolve("1.2.3")) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn(() => Promise.resolve(null)) }));
@@ -1579,5 +1580,80 @@ describe("Editor — menus et dialogues", () => {
 
     fireEvent.click(document.querySelector(".modal-close")!);
     await waitFor(() => expect(screen.queryByText("Pexels")).not.toBeInTheDocument());
+  });
+});
+
+// ── Calques d'effet ─────────────────────────────────────────────────────────
+
+describe("Editor — calques d'effet", () => {
+  it("duplique puis supprime le seul calque sélectionné, pas la vidéo", async () => {
+    const layer = (id: string, start: number) => ({
+      id,
+      start,
+      duration: 1,
+      effect: { kind: "blur", radius: 8 } as const,
+    });
+    const video = {
+      ...createVideoElement("assets/videos/clip.mp4", "clip"),
+      id: "v1",
+      layers: [layer("l1", 0), layer("l2", 2)],
+    } as Element;
+    await renderEditor(makeProject({ compositions: [comp({ elements: [video] })], duration: 10 }));
+    const layersOf = async () => (elementsOf(await savedProject())[0] as { layers: { id: string }[] }).layers;
+    const bar = () => document.querySelector(".timeline-clip.timeline-layer") as HTMLElement;
+
+    fireEvent.pointerDown(bar(), { button: 0, buttons: 1 });
+    fireEvent.pointerUp(window);
+    expect(bar()).toHaveClass("selected");
+    key("d", { ctrlKey: true });
+    expect(await layersOf()).toHaveLength(3);
+    key("Delete");
+    expect((await layersOf()).map((l) => l.id)).toEqual(["l1", "l2"]);
+    // Plus de calque sélectionné : Suppr retire de nouveau la vidéo.
+    key("Delete");
+    expect(elementsOf(await savedProject())).toEqual([]);
+  });
+});
+
+describe("Editor — limite du média", () => {
+  it("ne laisse pas un son durer plus que son fichier", async () => {
+    reportMediaDuration("/p", "assets/audio/short.wav", 1);
+    const short = track({ src: "assets/audio/short.wav", duration: 0.5 });
+    await renderEditor(makeProject({ compositions: [comp()], duration: 10, audio_tracks: [short] }));
+    const clip = document.querySelector(".timeline-clip .timeline-clip-trim")!.parentElement!;
+
+    fireEvent.pointerDown(clip.querySelector(".timeline-clip-resize")!, { clientX: 0, button: 0, buttons: 1 });
+    fireEvent.pointerMove(window, { clientX: 400, buttons: 1 });
+    fireEvent.pointerUp(window);
+
+    expect((await savedProject()).audio_tracks[0].duration).toBe(1);
+  });
+});
+
+describe("Editor — suppression d'une séquence au clavier", () => {
+  it("demande confirmation seulement si la séquence n'est pas vide", async () => {
+    const answer = vi.mocked(ask);
+    await renderEditor();
+    const names = async () => (await savedProject()).compositions.map((c) => c.name);
+
+    selectScene("Scene 1");
+    answer.mockResolvedValueOnce(false);
+    key("Delete");
+    await act(async () => {});
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(await names()).toEqual(["Scene 1", "Scene 2"]);
+
+    selectScene("Scene 2");
+    key("Delete");
+    await act(async () => {});
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(await names()).toEqual(["Scene 1"]);
+
+    // La dernière séquence reste.
+    selectScene("Scene 1");
+    key("Delete");
+    await act(async () => {});
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(await names()).toEqual(["Scene 1"]);
   });
 });

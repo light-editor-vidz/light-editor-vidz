@@ -22,9 +22,8 @@ interface TrackProps {
 function SingleAudio({ track, projectDir, projectDuration, clock, playing, audible, voices }: TrackProps) {
   const ref = useRef<HTMLAudioElement>(null);
   const { src: mediaSrc, usingBlob, fallBack } = useMediaSource(projectDir, track.src);
-  // Seuls l'état « actif » et le volume (qui ne varie que pendant un fondu) font re-rendre la piste :
-  // la position, elle, change à chaque image et est suivie hors de React (abonnement ci-dessous).
-  const active = useClockValue(clock, (t) => isAudioTrackActive(track.start_time, track.duration, t));
+  // Seul le volume (qui ne varie que pendant un fondu) fait re-rendre la piste : la position, elle,
+  // change à chaque image et est suivie hors de React (abonnement ci-dessous).
   const gain = useClockValue(clock, (t) =>
     audible ? audioFadeGain(track, t, projectDuration) * duckGain(voices, t, track.duck_db) : 0,
   );
@@ -42,27 +41,31 @@ function SingleAudio({ track, projectDir, projectDuration, clock, playing, audib
     audio.preservesPitch = true;
   }, [track.speed, mediaSrc]);
 
-  // Lecture / pause : seulement quand l'état change (pas à chaque image).
+  // Lecture, pause et position suivent l'horloge à chaque changement de celle-ci, sans re-rendu
+  // (voir `syncMedia` : saut, ajustement de vitesse ou rien). La piste se tait dès la fin de son
+  // clip ou de son fichier, sans attendre un rendu.
   useEffect(() => {
-    const audio = ref.current;
-    if (!audio) return;
-    if (active && playing) audio.play().catch(() => {});
-    else audio.pause();
-  }, [active, playing, mediaSrc]);
-
-  // Position : recalée sur l'horloge à chaque changement de celle-ci, sans re-rendu (voir
-  // `syncMedia` : saut, ajustement de vitesse ou rien).
-  useEffect(() => {
-    if (!active) return;
+    // `play`/`pause` ne sont demandés qu'au changement d'état.
+    let wanted: boolean | null = null;
     const sync = () => {
       const audio = ref.current;
       if (!audio) return;
+      const time = clock.get();
       // `track.start_time` est absolu sur la timeline globale (pistes non rattachées aux scènes).
-      syncMedia(audio, audioSourceTime(track, clock.get()), playing, track.speed);
+      const target = audioSourceTime(track, time);
+      const past = audio.duration > 0 && target >= audio.duration;
+      const inClip = isAudioTrackActive(track.start_time, track.duration, time) && !past;
+      const next = inClip && playing;
+      if (next !== wanted) {
+        wanted = next;
+        if (next) audio.play().catch(() => {});
+        else audio.pause();
+      }
+      if (inClip) syncMedia(audio, target, playing, track.speed);
     };
     sync();
     return clock.subscribe(sync);
-  }, [active, playing, clock, track, mediaSrc]);
+  }, [playing, clock, track, mediaSrc]);
 
   return (
     <audio

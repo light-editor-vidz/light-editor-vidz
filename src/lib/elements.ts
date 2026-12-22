@@ -6,8 +6,10 @@ import type { ShapeElement } from "../bindings/ShapeElement";
 import type { ShapeType } from "../bindings/ShapeType";
 import type { Project } from "../bindings/Project";
 import type { Animation } from "../bindings/Animation";
+import type { VideoLayer } from "../bindings/VideoLayer";
 import type { AnimationType } from "../bindings/AnimationType";
 import i18n from "i18next";
+import { sourceElapsed, splitLayers } from "./videoLayers";
 
 /** Patch générique : union des champs de tous les types d'élément (Phase 3 : 4 types). */
 export type ElementPatch = Partial<TextElement & ImageElement & VideoElement & ShapeElement>;
@@ -493,8 +495,9 @@ export function splitElementInProject(project: Project, compId: string, elementI
       }
       // Continuité de la source vidéo : la moitié droite doit reprendre là où la coupe a eu
       // lieu dans le fichier source, pas au point d'entrée d'origine.
-      if (right.type === "video") {
-        right.video_offset += cutAt * (right.playback_speed > 0.01 ? right.playback_speed : 1);
+      if (left.type === "video" && right.type === "video" && el.type === "video") {
+        right.video_offset += sourceElapsed(el.playback_speed, el.layers, cutAt);
+        if (el.layers) [left.layers, right.layers] = splitLayers(el.layers, cutAt);
       }
       const elements = [...comp.elements];
       elements.splice(idx, 1, left, right);
@@ -510,6 +513,14 @@ export function updateElementTiming(
   duration: number | null,
 ): Project {
   return updateElementInProject(project, elementId, { start_time: startTime, duration } as ElementPatch);
+}
+
+/** Remplace un calque d'effet (par id) d'une vidéo. */
+export function updateVideoLayer(project: Project, elementId: string, layer: VideoLayer): Project {
+  const element = findElement(project, elementId);
+  if (element?.type !== "video") return project;
+  const layers = (element.layers ?? []).map((l) => (l.id === layer.id ? layer : l));
+  return updateElementInProject(project, elementId, { layers });
 }
 
 export function findElement(project: Project, elementId: string | null): Element | null {

@@ -5,13 +5,32 @@ La version anglaise est dans [CHANGELOG.md](CHANGELOG.md) — gardez les deux sy
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le projet utilise le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Unreleased]
+
+## [1.5.0] - 2026-12-22
+
+### Ajouté
+
+- Calques d’effet liés à une vidéo d’un projet : vitesse, filtre de couleur, zoom ou flou sur une plage de temps du clip, réglés dans les propriétés ou à la souris sur la timeline, visibles dans l’aperçu et appliqués à l’export (le son suit les changements de vitesse). La durée du clip ne change pas.
+- Trois calques d’effet de plus pour les changements façon TikTok : secousse, flash et éclair, dessinés par l’application.
+- Un onglet **Effets** qui les range par famille, avec arrêt sur image, coup de zoom, battement, rebond, stroboscope, fondus, glitch, VHS, bandes cinéma, cadre néon, neige, pluie, confettis, bulles, cœurs et étincelles.
+- Timeline : le bord gauche des clips, des calques d’effet et des pistes audio se tire ; les bords s’aimantent entre eux et à la tête de lecture (Alt pour désactiver) ; Supprimer et Dupliquer n’agissent que sur le calque d’effet sélectionné.
+- Une piste audio s’arrête à la fin de son clip ou de son fichier, et la pré-écoute en ligne s’arrête quand le son est ajouté.
+- Une vidéo ou un son ne s’étire plus au-delà de la durée de son fichier (sauf vidéo en boucle).
+- La durée d’une séquence s’aimante aux clips, aux effets, aux fins de fichier et à la tête de lecture ; la touche Suppr retire la séquence sélectionnée, avec confirmation si elle n’est pas vide.
+- L’aperçu vidéo est plus fluide quand on fait glisser la tête de lecture : un nouveau saut attend la fin du précédent.
+- Effets de décor redessinés (neige, pluie, confettis, bulles, cœurs, étincelles) : plans de profondeur, halos doux, confettis qui se retournent, étoiles qui scintillent. Leurs tirages au hasard ne s’alignent plus en diagonales.
+- Bibliothèque d’images : les GIF portent un badge, et un damier derrière les vignettes montre les images transparentes.
+
+### Corrigé
+
+- Export : le mouvement Ken Burns d’une image ou d’une vidéo ajustée en largeur ou en hauteur parcourt désormais la même distance que dans l’aperçu.
+
 ## [1.4.4] - 2026-12-14
 
 ### Modifié
 
 - Mise à jour des bibliothèques de l’application, dont celles de décodage et de rééchantillonnage audio.
-
-## [Unreleased]
 
 ## [1.4.3] - 2026-12-11
 

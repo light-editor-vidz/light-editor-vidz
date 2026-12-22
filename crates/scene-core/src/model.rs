@@ -153,6 +153,10 @@ pub struct VideoElement {
     /// Zone de l'image source conservée ; `None` = toute l'image.
     #[serde(default)]
     pub crop: Option<crate::video_fx::VideoCrop>,
+    /// Calques d'effet liés à la vidéo, chacun sur une plage de temps du clip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::video_layers::VideoLayer>>", optional)]
+    pub layers: Vec<crate::video_layers::VideoLayer>,
     /// Fond vert : la couleur rendue transparente ; `None` = image entière.
     #[serde(default)]
     pub chroma_key: Option<Box<crate::chroma::ChromaKey>>,

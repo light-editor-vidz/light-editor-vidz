@@ -99,6 +99,7 @@ fn collect_project_audio_inputs(
             } else {
                 1.0
             },
+            segments: Vec::new(),
             loop_audio: false,
             source_duration: None,
             fade_curve: track.fade_curve,
@@ -148,12 +149,16 @@ fn collect_audio_inputs(
             if !is_usable_duration(duration) {
                 continue;
             }
-            // Même clamp que la sélection de frame vidéo (raster.rs) : la piste audio doit
-            // suivre la même vitesse que l'image, sous peine de désynchronisation progressive.
-            let speed = if video_el.playback_speed > 0.01 {
-                video_el.playback_speed
-            } else {
-                1.0
+            // Même vitesse que la sélection de frame vidéo (raster.rs), calques compris : sinon
+            // le son se désynchronise de l'image.
+            let segments = scene_core::video_layers::speed_segments(
+                video_el.playback_speed,
+                &video_el.layers,
+                duration,
+            );
+            let (speed, segments) = match segments[..] {
+                [(_, speed)] if speed > 0.0 => (speed, Vec::new()),
+                _ => (1.0, segments),
             };
             let source_duration = video_el
                 .loop_video
@@ -172,6 +177,7 @@ fn collect_audio_inputs(
                 fade_out: 0.0,
                 duration,
                 speed,
+                segments,
                 loop_audio: video_el.loop_video,
                 source_duration,
                 fade_curve: Default::default(),
@@ -907,6 +913,7 @@ mod tests {
                     volume: 1.0,
                     muted: false,
                     playback_speed: 1.0,
+                    layers: vec![],
                     loop_video: false,
                     color_filter: None,
                     chroma_key: None,

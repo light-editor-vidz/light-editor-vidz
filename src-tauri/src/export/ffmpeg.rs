@@ -35,6 +35,9 @@ pub struct AudioMixInput {
     /// avec la vitesse appliquée aux frames vidéo (`playback_speed`), sous peine de désynchro
     /// audio/vidéo progressive sur les clips accélérés/ralentis.
     pub speed: f64,
+    /// Vitesse variable (calques d'effet) : les morceaux (durée dans le mix, vitesse), bout à
+    /// bout. Vide : `speed` sur toute la durée.
+    pub segments: Vec<(f64, f64)>,
     /// Si la source est plus courte que `duration`, la boucler plutôt que de laisser le silence
     /// pour le reste — doit suivre le même choix que la vidéo (`VideoElement.loop_video`).
     pub loop_audio: bool,
@@ -147,6 +150,9 @@ pub fn media_duration(path: &Path) -> Option<f64> {
     .filter(|d| d.is_finite() && *d > 0.0)
 }
 
+/// Secondes de source mises en sourdine puis prolongées pendant un arrêt sur image.
+const FREEZE_SAMPLE: f64 = 0.05;
+
 /// Chaîne de filtres audio d'une entrée (`idx` = index de l'entrée ffmpeg), jusqu'à son
 /// étiquette `[a<n>]`. Ordre : bouclage → coupe à la durée → vitesse → filtre → fondus (dans le
 /// temps local du clip) → volume → décalage sur la timeline.
@@ -162,10 +168,43 @@ fn audio_chain(input: &AudioMixInput, idx: usize, label: &str) -> String {
         filters.push("asetpts=PTS-STARTPTS".to_string());
         filters.push(format!("aloop=loop=-1:size={samples}"));
     }
-    filters.push(format!("atrim=duration={}", input.duration * speed));
+    let source_duration: f64 = if input.segments.is_empty() {
+        input.duration * speed
+    } else {
+        // Un arrêt sur image ne consomme rien, mais son silence part d'un court extrait.
+        let used: f64 = input.segments.iter().map(|(d, s)| d * s).sum();
+        used + FREEZE_SAMPLE
+    };
+    filters.push(format!("atrim=duration={source_duration}"));
     filters.push("asetpts=PTS-STARTPTS".to_string());
-    if (speed - 1.0).abs() > 0.001 {
-        filters.push(atempo_chain(speed));
+    // Les chaînes du graphe déjà terminées : découpage puis un morceau par vitesse.
+    let mut chains = String::new();
+    let mut source = format!("[{idx}:a]");
+    if input.segments.is_empty() {
+        if (speed - 1.0).abs() > 0.001 {
+            filters.push(atempo_chain(speed));
+        }
+    } else {
+        let count = input.segments.len();
+        let parts: String = (0..count).map(|n| format!("[{label}s{n}]")).collect();
+        chains = format!("{source}{},asplit={count}{parts};", filters.join(","));
+        let mut from = 0.0;
+        for (n, (duration, speed)) in input.segments.iter().enumerate() {
+            let to = from + duration * speed;
+            // `apad` + `atrim` : chaque morceau dure exactement sa place, sans dérive cumulée.
+            let (end, effect) = if *speed > 0.0 {
+                (to, atempo_chain(*speed))
+            } else {
+                (from + FREEZE_SAMPLE, "volume=0".to_string())
+            };
+            chains.push_str(&format!(
+                "[{label}s{n}]atrim=start={from}:end={end},asetpts=PTS-STARTPTS,{effect},apad,\
+                 atrim=duration={duration}[{label}t{n}];",
+            ));
+            from = to;
+        }
+        source = (0..count).map(|n| format!("[{label}t{n}]")).collect();
+        filters = vec![format!("concat=n={count}:v=0:a=1")];
     }
     if let Some(filter) = &input.filter {
         filters.extend(filter_stages(filter));
@@ -184,7 +223,7 @@ fn audio_chain(input: &AudioMixInput, idx: usize, label: &str) -> String {
     filters.push(format!("volume={}", input.volume.clamp(0.0, 2.0)));
     let delay_ms = (input.start_time.max(0.0) * 1000.0).round() as i64;
     filters.push(format!("adelay={delay_ms}:all=1"));
-    format!("[{idx}:a]{}[{label}]", filters.join(","))
+    format!("{chains}{source}{}[{label}]", filters.join(","))
 }
 
 /// Graphe de filtres complet : conversion vidéo + mix audio. Retourne le graphe et la présence
@@ -803,6 +842,7 @@ mod tests {
             fade_out: 0.0,
             duration,
             speed: 1.0,
+            segments: Vec::new(),
             loop_audio: false,
             source_duration: None,
             fade_curve: FadeCurve::Linear,
@@ -918,6 +958,86 @@ mod tests {
         let chain = audio_chain(&fast, 1, "a0");
         assert!(chain.contains("atrim=duration=6"), "{chain}");
         assert!(chain.contains("atempo=2"), "{chain}");
+    }
+
+    #[test]
+    fn a_variable_speed_cuts_the_source_into_pieces_that_are_joined_back() {
+        let mut slowed = input(5.0);
+        slowed.segments = vec![(2.0, 1.0), (3.0, 0.5)];
+        let chain = audio_chain(&slowed, 1, "a0");
+        assert!(chain.contains("atrim=duration=3.55"), "{chain}");
+        assert!(chain.contains("[a0s1]atrim=start=2:end=3.5"), "{chain}");
+        assert!(
+            chain.contains("atempo=0.5,apad,atrim=duration=3[a0t1]"),
+            "{chain}"
+        );
+        assert!(chain.contains("[a0t0][a0t1]concat=n=2:v=0:a=1"), "{chain}");
+    }
+
+    /// Fréquence mesurée par passages à zéro d'un extrait mono.
+    fn frequency(samples: &[f32], rate: f64, from: f64, to: f64) -> f64 {
+        let part = &samples[(from * rate) as usize..(to * rate) as usize];
+        let crossings = part
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        crossings as f64 / (to - from)
+    }
+
+    #[test]
+    fn a_slowed_piece_really_plays_its_part_of_the_source_at_its_place() {
+        // Source : 440 Hz pendant 2 s puis 880 Hz. Ralenti sur les 3 dernières secondes d'un clip
+        // de 5 s : le 880 Hz commence toujours à 2 s et dure jusqu'au bout, hauteur conservée.
+        let ffmpeg = ffmpeg_binary();
+        let dir = std::env::temp_dir().join(format!("lev_speedaudio_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("tones.wav");
+        let made = Command::new(&ffmpeg)
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2"])
+            .args(["-f", "lavfi", "-i", "sine=f=880:d=4"])
+            .args(["-filter_complex", "[0][1]concat=n=2:v=0:a=1"])
+            .arg(&source)
+            .status();
+        if !matches!(made, Ok(s) if s.success()) {
+            return;
+        }
+        for looped in [false, true] {
+            let mut clip = input(5.0);
+            clip.path = source.clone();
+            clip.segments = vec![(1.0, 1.0), (1.0, 0.0), (1.0, 1.0), (2.0, 0.5)];
+            clip.loop_audio = looped;
+            clip.source_duration = looped.then_some(6.0);
+            let graph = audio_chain(&clip, 0, "out");
+            let mut args = vec!["-v".to_string(), "error".into()];
+            push_audio_inputs(&mut args, std::slice::from_ref(&clip));
+            let output = Command::new(&ffmpeg)
+                .args(&args)
+                .args(["-filter_complex", &graph, "-map", "[out]"])
+                .args(["-ac", "1", "-ar", "48000", "-f", "f32le", "-"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{graph}");
+            let samples: Vec<f32> = output
+                .stdout
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            let seconds = samples.len() as f64 / 48_000.0;
+            assert!((seconds - 5.0).abs() < 0.05, "durée {seconds}");
+            // 1 s de 440 Hz, 1 s de silence (arrêt sur image), puis la source reprend où elle était.
+            for (from, to, expected) in [
+                (0.1, 0.9, 440.0),
+                (1.1, 1.9, 0.0),
+                (2.1, 2.9, 440.0),
+                (3.2, 4.8, 880.0),
+            ] {
+                let got = frequency(&samples, 48_000.0, from, to);
+                assert!((got - expected).abs() < 20.0, "{from}-{to}: {got} Hz");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

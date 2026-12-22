@@ -40,6 +40,8 @@ import {
 import { assetUrl } from "../../lib/assetUrl";
 import type { LeftTab } from "./types";
 import { useEditMenu } from "./EditMenu";
+import EffectsLibrary from "./EffectsLibrary";
+import type { CatalogEntry } from "../../lib/videoLayers";
 
 interface Props {
   active: LeftTab;
@@ -57,6 +59,8 @@ interface Props {
   onAddVideo: (relativeSrc: string, name: string, subtitlesOn?: boolean) => void;
   onAddAudio: (relativeSrc: string, name: string, subtitlesOn?: boolean) => void;
   onAddShape: (shapeType: ShapeType) => void;
+  /** Pose un calque d'effet sur la vidéo sélectionnée. */
+  onAddEffect?: (entry: CatalogEntry) => void;
   /** Ouvre un média de la médiathèque dans son onglet d'édition. */
   onEditMedia?: (kind: AssetKind, relativeSrc: string) => void;
   /** Ouvre les réglages (clés API des moteurs d'assets libres). */
@@ -69,6 +73,7 @@ const TITLE_KEYS: Record<LeftTab, string> = {
   image: "rail.image",
   audio: "rail.audio",
   shape: "rail.shape",
+  effects: "rail.effects",
 };
 
 /** Un style par entrée de `STYLE_PRESETS` (`src/lib/elements.ts`) — l'aperçu de chaque tuile est
@@ -151,6 +156,13 @@ function TextLibrary({
   );
 }
 
+/** Signale un GIF parmi les vignettes : rien d'autre ne le distingue d'une image fixe. */
+function GifBadge({ filename }: { filename: string }) {
+  const { t } = useTranslation();
+  if (!filename.toLowerCase().endsWith(".gif")) return null;
+  return <span className="library-gif-badge mono">{t("library.gifBadge")}</span>;
+}
+
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
@@ -209,6 +221,8 @@ function OnlineSearch({
 
   async function handlePick(r: StockResult) {
     if (importing) return;
+    // La pré-écoute ne doit pas continuer à jouer une fois le son posé dans le projet.
+    setPreviewing(null);
     setImporting(r.download_url);
     setErrors([]);
     try {
@@ -309,7 +323,7 @@ function OnlineSearch({
           {results.map((r) => (
             <div
               key={`${r.provider}-${r.download_url}`}
-              className={`library-media-tile${importing === r.download_url ? " importing" : ""}`}
+              className={`library-media-tile${kind === "image" ? " checkered" : ""}${importing === r.download_url ? " importing" : ""}`}
               style={{ aspectRatio: kind === "video" ? "16/10" : "1" }}
               // Vidéo : le clic ouvre l'aperçu (lecture avant import) ; image : import et ajout au
               // double-clic, la vignette fait déjà office d'aperçu.
@@ -332,6 +346,7 @@ function OnlineSearch({
                   <Loader2 size={18} className="spin" />
                 </span>
               )}
+              <GifBadge filename={r.filename} />
               <span className="library-media-label mono">{r.provider}</span>
             </div>
           ))}
@@ -587,7 +602,7 @@ function MediaLibrary({
         {assets.map((a) => (
           <div
             key={a.relative_path}
-            className="library-media-tile"
+            className={`library-media-tile${kind === "image" ? " checkered" : ""}`}
             style={{ aspectRatio: kind === "video" ? "16/10" : "1" }}
             onDoubleClick={() => add(a)}
             onContextMenu={onEdit && ((e) => editMenu.open(e, () => onEdit(kind, a.relative_path)))}
@@ -600,6 +615,7 @@ function MediaLibrary({
             ) : (
               <VideoIcon size={20} />
             )}
+            <GifBadge filename={a.filename} />
             <span className="library-media-label mono">{a.filename}</span>
             <DeleteAssetButton onClick={() => void handleDelete(a)} />
           </div>
@@ -659,6 +675,7 @@ function LibraryPanel({
   onAddVideo,
   onAddAudio,
   onAddShape,
+  onAddEffect,
   onEditMedia,
   onOpenSettings,
 }: Props) {
@@ -729,6 +746,7 @@ function LibraryPanel({
             onOpenSettings={onOpenSettings}
           />
         )}
+        {active === "effects" && <EffectsLibrary onAdd={(entry) => onAddEffect?.(entry)} search={search} />}
         {active === "shape" && <ShapeLibrary onAddShape={onAddShape} search={search} />}
       </div>
     </aside>

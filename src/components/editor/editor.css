@@ -1686,3 +1686,93 @@
   text-align: center;
   pointer-events: none;
 }
+
+/* Calques d'effet d'une vidéo : une ligne fine sous son clip, et leurs réglages. */
+.timeline-label-row.timeline-layer-row,
+.timeline-lane.timeline-layer-row {
+  height: 22px;
+}
+.timeline-label-row.timeline-layer-row {
+  padding-left: 22px;
+  font-size: 11px;
+}
+.timeline-clip.timeline-layer {
+  top: 2px;
+  height: 18px;
+  background: color-mix(in srgb, var(--color-video) 55%, #000);
+}
+.video-layer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-clip);
+}
+.video-layer legend {
+  font-size: 12px;
+  padding: 0 4px;
+}
+.video-layer .icon-btn {
+  align-self: flex-end;
+}
+.video-layer-hint {
+  margin: 0 0 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.video-layer-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Damier derrière les images : ce qui est transparent le montre, un fond noir reste noir. */
+.library-media-tile.checkered {
+  background: repeating-conic-gradient(#8a8a8a 0 25%, #c4c4c4 0 50%) 0 0 / 14px 14px;
+}
+.library-gif-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 5px;
+  font-size: 9px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  pointer-events: none;
+}
+
+/* Onglet Effets : des tuiles rangées par famille. */
+.effect-tile {
+  min-height: 46px;
+  padding: 8px 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Poignée du bord gauche, repère d'aimantation et calque sélectionné. */
+.timeline-clip-trim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.timeline-snap-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #ffd24a;
+  pointer-events: none;
+}
+.video-layer.selected {
+  border-color: var(--accent);
+}

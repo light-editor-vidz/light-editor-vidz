@@ -45,6 +45,7 @@ export function voiceSignature(project: Project): string | null {
               el.volume,
               el.video_offset,
               el.playback_speed,
+              el.layers,
               el.loop_video,
             ],
           ]

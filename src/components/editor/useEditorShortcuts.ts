@@ -25,6 +25,8 @@ interface Options {
   hasActiveComposition: boolean;
   selectedIds: string[];
   selectedElementIds: string[];
+  /** Une séquence est sélectionnée dans la timeline : Suppr la vise. */
+  sceneSelected?: boolean;
   actions: ShortcutActions;
 }
 
@@ -56,7 +58,13 @@ export function isTyping(el: Element | null, key: string): boolean {
  * le gestionnaire lu à chaque frappe est le dernier défini (ref), il voit donc toujours l'état
  * courant sans se réabonner à chaque rendu.
  */
-export function useEditorShortcuts({ hasActiveComposition, selectedIds, selectedElementIds, actions }: Options) {
+export function useEditorShortcuts({
+  hasActiveComposition,
+  selectedIds,
+  selectedElementIds,
+  sceneSelected,
+  actions,
+}: Options) {
   const handler = useRef<(e: KeyboardEvent) => void>(() => {});
   const tabActive = useTabActive();
   useEffect(() => {
@@ -97,7 +105,7 @@ export function useEditorShortcuts({ hasActiveComposition, selectedIds, selected
       } else if (e.key === "End") {
         e.preventDefault();
         actions.seekTo(undefined);
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
+      } else if ((e.key === "Delete" || e.key === "Backspace") && (selectedIds.length > 0 || sceneSelected)) {
         e.preventDefault();
         actions.deleteSelected();
       } else if (e.key.toLowerCase() === "d" && (e.metaKey || e.ctrlKey) && selectedIds.length > 0) {

@@ -7,6 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-22
+
+### Added
+
+- Effect layers linked to a video of a project: speed, color filter, zoom or blur on a chosen time range of the clip, set in the properties or dragged on the timeline, previewed live and applied at export (the sound follows speed changes). The clip keeps its length.
+- Three more effect layers for TikTok-style changes: shake, flash and lightning, drawn by the app.
+- An **Effects** tab sorting the effects by family, with freeze frame, punch zoom, heartbeat, bounce, strobe, fades, glitch, VHS, cinema bars, neon frame, snow, rain, confetti, bubbles, hearts and sparkles.
+- Timeline: drag the left edge of clips, effect layers and audio tracks; edges snap to each other and to the playhead (hold Alt to disable); Delete and Duplicate act on the selected effect layer only.
+- An audio track now stops at the end of its clip or of its file, and the online pre-listen stops when the sound is added.
+- A video or a sound can no longer be stretched past the length of its file (looping videos excepted).
+- Resizing a scene snaps to clips, effects, file ends and the playhead; the Delete key removes the selected scene, asking first when it is not empty.
+- Scrubbing the timeline shows video frames more smoothly: a new seek waits for the previous one.
+- Overlay effects redrawn (snow, rain, confetti, bubbles, hearts, sparkles): depth planes, soft glow, tumbling confetti, twinkling stars. Their random numbers no longer line up along diagonals.
+- Image library: GIFs carry a badge, and a checkerboard behind the thumbnails shows which images are transparent.
+
+### Fixed
+
+- Export: the Ken Burns movement of an image or video fitted to width or height now moves by the same distance as in the preview.
+
 ## [1.4.4] - 2026-12-14
 
 ### Changed

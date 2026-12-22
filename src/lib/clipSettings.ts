@@ -7,6 +7,7 @@ import type { Element } from "../bindings/Element";
 import type { VideoCrop } from "../bindings/VideoCrop";
 import { SPEEDS, type AudioSettings } from "./audiotool/settings";
 import type { Cut } from "./audiotool/cuts";
+import { sourceElapsed } from "./videoLayers";
 
 type VideoElement = Extract<Element, { type: "video" }>;
 
@@ -38,7 +39,7 @@ export function videoClipSettings(el: VideoElement, timelineDuration: number): C
   return {
     kind: "video",
     offset: el.video_offset,
-    length: Math.max(0.1, timelineDuration) * el.playback_speed,
+    length: sourceElapsed(el.playback_speed, el.layers, Math.max(0.1, timelineDuration)),
     speed: el.playback_speed,
     muted: el.muted,
     crop: el.crop ?? null,

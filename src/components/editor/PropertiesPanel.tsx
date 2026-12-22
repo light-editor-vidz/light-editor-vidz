@@ -36,6 +36,9 @@ interface Props {
   onEditLinkedCues?: (src: string, cues: LinkedCue[]) => void;
   /** Ouvre le média sélectionné dans son onglet d'édition (image, vidéo, audio). */
   onEditMedia?: (id: string) => void;
+  selectedEffectId?: string | null;
+  /** Présent quand un calque d'effet est sélectionné : la corbeille ne retire que lui. */
+  onDeleteEffect?: () => void;
 }
 
 function PropertiesPanel({
@@ -57,6 +60,8 @@ function PropertiesPanel({
   onGenerateSubtitles,
   onEditLinkedCues,
   onEditMedia,
+  selectedEffectId,
+  onDeleteEffect,
 }: Props) {
   const { t } = useTranslation();
   const editButton = (id: string) =>
@@ -136,7 +141,7 @@ function PropertiesPanel({
             <button
               type="button"
               className="icon-btn"
-              onClick={() => onDeleteLayer(element.id)}
+              onClick={() => (onDeleteEffect ? onDeleteEffect() : onDeleteLayer(element.id))}
               title={t("timeline.delete")}
             >
               <Trash2 size={14} />
@@ -147,6 +152,7 @@ function PropertiesPanel({
             <MediaProperties
               element={element}
               onUpdate={onUpdate}
+              selectedEffectId={selectedEffectId}
               activeDuration={element.duration ?? activeCompositionDuration - element.start_time}
             />
           )}

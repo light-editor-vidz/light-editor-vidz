@@ -108,7 +108,8 @@
     "video": "Vidéos",
     "image": "Images",
     "audio": "Audio",
-    "shape": "Formes"
+    "shape": "Formes",
+    "effects": "Effets"
   },
   "editMenu": {
     "edit": "Éditer"
@@ -125,6 +126,7 @@
     "applied": "Nouvelle version appliquée."
   },
   "library": {
+    "gifBadge": "GIF",
     "doubleClickToAdd": "DOUBLE-CLIC POUR AJOUTER",
     "editAsset": "Éditer dans son onglet",
     "searchPlaceholder": "Rechercher…",
@@ -391,6 +393,53 @@
     "next": "Suivant",
     "restart": "Retour au début"
   },
+  "videoLayers": {
+    "shake": "Secousse",
+    "flash": "Flash",
+    "lightning": "Éclair",
+    "title": "Calques d'effet",
+    "hint": "Liés à cette vidéo, à ajouter depuis l’onglet Effets. Les temps partent du début du clip ; sa durée ne change pas.",
+    "remove": "Supprimer le calque",
+    "start": "Début (s)",
+    "duration": "Durée (s)",
+    "speed": "Vitesse",
+    "color": "Filtre de couleur",
+    "zoom": "Zoom",
+    "blur": "Flou",
+    "factor": "Multiplicateur de vitesse",
+    "filter": "Filtre",
+    "scale": "Agrandissement",
+    "focusX": "Centre horizontal",
+    "focusY": "Centre vertical",
+    "radius": "Intensité",
+    "noVideo": "Sélectionnez une vidéo de la scène pour lui ajouter un effet.",
+    "freeze": "Arrêt sur image",
+    "punch": "Coup de zoom",
+    "heartbeat": "Battement",
+    "bounce": "Rebond",
+    "strobe": "Stroboscope",
+    "fadeIn": "Depuis le noir",
+    "fadeOut": "Fondu au noir",
+    "whiteOut": "Fondu au blanc",
+    "glitch": "Glitch",
+    "vhs": "VHS",
+    "cinema": "Bandes cinéma",
+    "neon": "Cadre néon",
+    "snow": "Neige",
+    "rain": "Pluie",
+    "confetti": "Confettis",
+    "bubbles": "Bulles",
+    "hearts": "Cœurs",
+    "sparkles": "Étincelles",
+    "category": {
+      "speed": "Vitesse",
+      "motion": "Mouvement",
+      "light": "Lumière",
+      "style": "Style",
+      "decor": "Décor",
+      "color": "Couleur"
+    }
+  },
   "timeline": {
     "scenes": "Scènes",
     "split": "Diviser",
@@ -403,7 +452,8 @@
     "deleteScene": "Supprimer la scène",
     "duplicateScene": "Dupliquer la scène",
     "renameSceneHint": "Double-cliquer pour renommer",
-    "beyondMedia": "Ce clip est plus long que son média"
+    "beyondMedia": "Ce clip est plus long que son média",
+    "confirmDeleteScene": "La séquence « {{name}} » n’est pas vide. La supprimer avec tout ce qu’elle contient ?"
   },
   "loudness": {
     "label": "Volume ressenti",

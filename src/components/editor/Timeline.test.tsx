@@ -72,6 +72,10 @@ function setup(over: Partial<Parameters<typeof Timeline>[0]> & { currentTime?: n
   const handlers = {
     onSelectComposition: vi.fn(),
     onSelectElement: vi.fn(),
+    onUpdateVideoLayer: vi.fn(),
+    onTrimElement: vi.fn(),
+    onTrimAudio: vi.fn(),
+    onSelectEffect: vi.fn(),
     onAddComposition: vi.fn(),
     onSeek: vi.fn(),
     onResizeComposition: vi.fn(),

@@ -691,3 +691,27 @@ describe("LibraryPanel — recherche de styles, suppression et pagination", () =
     expect(qa(".library-media-tile").length).toBe(2);
   });
 });
+
+describe("GIF and transparency in the image library", () => {
+  it("badges GIFs and lays a checkerboard behind images, local and online", async () => {
+    mockList.mockResolvedValue([
+      asset({ filename: "flash.GIF", relative_path: "assets/images/flash.GIF" }),
+      asset({ filename: "photo.png", relative_path: "assets/images/photo.png" }),
+    ]);
+    mockSearch.mockResolvedValue({
+      results: [stock({ kind: "image", filename: "openverse-1.gif" })],
+      errors: [],
+      providers: ["openverse"],
+    });
+    await setup({ active: "image" });
+    const badged = () => screen.getAllByText("GIF").map((b) => b.parentElement!);
+    await waitFor(() => expect(badged()).toHaveLength(1));
+    expect(screen.getByAltText("photo.png").parentElement).toHaveClass("checkered");
+
+    const input = screen.getByPlaceholderText("Search online…");
+    fireEvent.change(input, { target: { value: "flash" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(badged()).toHaveLength(2));
+    expect(badged()[1]).toHaveClass("checkered");
+  });
+});
