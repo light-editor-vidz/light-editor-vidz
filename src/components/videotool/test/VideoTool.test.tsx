@@ -32,6 +32,7 @@ function setup(props: Partial<Parameters<typeof VideoTool>[0]> = {}, active = tr
     onOpenFile: vi.fn(),
     onOpenPath: vi.fn(),
     onOpenAudio: vi.fn(),
+    onOpenImage: vi.fn(),
     onClose: vi.fn(),
     registerCloseGuard: vi.fn(() => () => {}),
   };
@@ -356,5 +357,77 @@ describe("VideoTool — audio track", () => {
 
     expect(await screen.findByText("Could not separate the audio track.")).toBeInTheDocument();
     expect(onOpenAudio).not.toHaveBeenCalled();
+  });
+});
+
+describe("VideoTool — frame capture", () => {
+  /** Ouvre la vidéo et lui donne une durée de 60 s (jsdom ne lit rien). */
+  async function openWithDuration() {
+    const view = setup({ path: "/v/a.mp4" });
+    await screen.findByText("a.mp4");
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { configurable: true, value: 60 });
+    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 12.5 });
+    fireEvent.loadedMetadata(video);
+    return view;
+  }
+
+  it("captures the displayed frame, then opens it in the Image tab", async () => {
+    const captureFrame = vi.fn(async () => "/tmp/lev_capture_x.png");
+    const { onOpenImage } = await openWithDuration();
+    window.electronAPI = { ...window.electronAPI, captureFrame };
+
+    fireEvent.click(screen.getByRole("button", { name: "Capture frame" }));
+    const panel = await screen.findByRole("dialog", { name: "Video capture" });
+    expect(captureFrame).toHaveBeenCalledWith("/v/a.mp4", 12.5);
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Open in the Image tab" }));
+    expect(onOpenImage).toHaveBeenCalledWith("/tmp/lev_capture_x.png");
+    expect(screen.queryByRole("dialog", { name: "Video capture" })).not.toBeInTheDocument();
+  });
+
+  it("captures at the typed time and ignores an invalid one", async () => {
+    const captureFrame = vi.fn(async () => "/tmp/lev_capture_x.png");
+    await openWithDuration();
+    window.electronAPI = { ...window.electronAPI, captureFrame };
+    const input = screen.getByLabelText("Capture time (e.g. 1:23.4)");
+    const go = screen.getByRole("button", { name: "Capture at this time" });
+
+    expect(go).toBeDisabled();
+    fireEvent.change(input, { target: { value: "1:30" } }); // after the end
+    expect(go).toBeDisabled();
+    fireEvent.change(input, { target: { value: "0:20.5" } });
+    fireEvent.click(go);
+
+    await screen.findByRole("dialog", { name: "Video capture" });
+    expect(captureFrame).toHaveBeenCalledWith("/v/a.mp4", 20.5);
+  });
+
+  it("saves the capture where the user chooses, named after the video and the time", async () => {
+    const saveCapture = vi.fn(async () => "/home/me/a.png");
+    await openWithDuration();
+    window.electronAPI = { ...window.electronAPI, captureFrame: async () => "/tmp/lev_capture_x.png", saveCapture };
+
+    fireEvent.click(screen.getByRole("button", { name: "Capture frame" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save as…" }));
+
+    await waitFor(() => expect(saveCapture).toHaveBeenCalledWith("/tmp/lev_capture_x.png", "a 0-12-5.png"));
+    expect(await screen.findByText("Capture saved.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Video capture" })).toBeInTheDocument();
+  });
+
+  it("tells when the frame cannot be captured, and shows nothing", async () => {
+    await openWithDuration();
+    window.electronAPI = {
+      ...window.electronAPI,
+      captureFrame: async () => {
+        throw new Error("ffmpeg");
+      },
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Capture frame" }));
+
+    expect(await screen.findByText("Could not capture the frame at this time.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Video capture" })).not.toBeInTheDocument();
   });
 });

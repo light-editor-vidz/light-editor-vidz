@@ -94,6 +94,35 @@ describe("video API — saving", () => {
   });
 });
 
+describe("video API — frame capture", () => {
+  it("captures a frame through the engine", async () => {
+    mockInvoke.mockResolvedValueOnce("/tmp/lev_capture_x.png");
+    expect(await realApi().captureFrame("/v/a.mp4", 4.5)).toBe("/tmp/lev_capture_x.png");
+    expect(mockInvoke).toHaveBeenCalledWith("video_capture_frame", { path: "/v/a.mp4", time: 4.5 });
+  });
+
+  it("copies a capture only to the destination the user picked", async () => {
+    mockInvoke
+      .mockResolvedValueOnce({ path: "/o/a.png", confirm_overwrite: false })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(null);
+    expect(await realApi().saveCapture("/tmp/c.png", "a.png")).toBe("/o/a.png");
+    expect(mockInvoke).toHaveBeenCalledWith("video_pick_capture_output", { defaultName: "a.png" });
+    expect(mockInvoke).toHaveBeenCalledWith("video_save_capture", { capture: "/tmp/c.png", destination: "/o/a.png" });
+    // Dialogue fermé : rien n'est copié.
+    mockInvoke.mockClear();
+    expect(await realApi().saveCapture("/tmp/c.png", "a.png")).toBeNull();
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before replacing a file the native dialog did not confirm, and copies nothing on refusal", async () => {
+    mockInvoke.mockResolvedValue({ path: "/o/a.png", confirm_overwrite: true });
+    mockAsk.mockResolvedValueOnce(false);
+    expect(await realApi().saveCapture("/tmp/c.png", "a")).toBeNull();
+    expect(mockInvoke).not.toHaveBeenCalledWith("video_save_capture", expect.anything());
+  });
+});
+
 describe("video API — queue and capabilities", () => {
   it("forwards the queue commands", async () => {
     mockInvoke.mockResolvedValue(3);

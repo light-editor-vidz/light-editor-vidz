@@ -50,6 +50,17 @@ export const fr: Translations = {
   audio_extract_running: "Séparation de la piste audio…",
   audio_extract_none: "Cette vidéo n'a pas de piste audio.",
   audio_extract_error: "Impossible de séparer la piste audio.",
+  capture: "Capturer l'image",
+  capture_now: "Capturer l'image affichée",
+  capture_time: "Temps de la capture (ex. 1:23.4)",
+  capture_at: "Capturer à ce temps",
+  capture_title: "Capture de la vidéo",
+  capture_save: "Enregistrer sous…",
+  capture_open: "Ouvrir dans l'onglet Image",
+  capture_close: "Fermer",
+  capture_saved: "Capture enregistrée.",
+  capture_error: "Impossible de capturer l'image à ce temps.",
+  capture_save_error: "Impossible d'enregistrer la capture.",
   // Séquences
   // Séquences
   tool_sequences: "Séquences",

@@ -127,6 +127,10 @@ export interface VideoApi {
   videoThumbnails: (path: string, count: number) => Promise<string[]>;
   /** Une vignette (data URL, `""` si indisponible) par instant demandé. */
   videoFrames: (path: string, times: number[]) => Promise<string[]>;
+  /** Une image de la vidéo à cet instant (secondes de la source), en PNG pleine taille : son chemin. */
+  captureFrame: (path: string, time: number) => Promise<string>;
+  /** Copie une capture là où l'utilisateur le choisit ; le chemin écrit, ou `null` s'il renonce. */
+  saveCapture: (capture: string, defaultName: string) => Promise<string | null>;
   /** Sépare la piste audio dans un fichier ; son chemin, ou `null` si la vidéo n'a pas de son. */
   extractAudio: (path: string) => Promise<string | null>;
   /** Fusionne ces séquences, dans cet ordre, en une nouvelle vidéo : renvoie son chemin. */
@@ -248,6 +252,20 @@ const makeTauriApi = (owner: string): VideoApi => {
       invoke<Sequence[] | null>("video_detect_silences", { path, thresholdDb, minSilence, owner }),
     videoThumbnails: (path, count) => invoke<string[]>("video_thumbnails", { path, count }),
     videoFrames: (path, times) => invoke<string[]>("video_frames", { path, times }),
+    captureFrame: (path, time) => invoke<string>("video_capture_frame", { path, time }),
+    saveCapture: async (capture, defaultName) => {
+      const choice = await invoke<{ path: string; confirm_overwrite: boolean } | null>("video_pick_capture_output", {
+        defaultName,
+      });
+      if (!choice) return null;
+      if (choice.confirm_overwrite) {
+        // L'extension a été complétée après le dialogue natif : c'est à nous de demander.
+        const name = choice.path.split(/[\\/]/).pop() ?? choice.path;
+        if (!(await ask(i18n.t("audioTool.overwriteConfirm", { name }), { kind: "warning" }))) return null;
+      }
+      await invoke("video_save_capture", { capture, destination: choice.path });
+      return choice.path;
+    },
     extractAudio: (path) => invoke<string | null>("video_extract_audio", { path, owner }),
     mergeSequences: (path, sequences) => invoke<string>("video_merge_sequences", { path, sequences, owner }),
     openSubtitleFile: async () => {

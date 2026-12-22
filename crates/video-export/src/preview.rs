@@ -153,10 +153,41 @@ pub fn frame_args(input: &str, out: &str, time: f64, sdr: Option<&str>) -> Vec<S
     ]
 }
 
+/// Arguments de la capture d'une image à `time` secondes, en PNG et à la taille d'origine
+/// (sans perte, contrairement aux vignettes).
+pub fn capture_args(input: &str, out: &str, time: f64, sdr: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "-ss".into(),
+        format!("{:.3}", time.max(0.0)),
+        "-i".into(),
+        input.into(),
+        "-an".into(),
+        "-frames:v".into(),
+        "1".into(),
+    ];
+    if let Some(sdr) = sdr {
+        args.extend(["-vf".into(), sdr.into()]);
+    }
+    args.push(out.into());
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ffmpeg::StreamInfo;
+
+    #[test]
+    fn a_capture_keeps_the_original_size_and_goes_through_sdr_only_when_needed() {
+        let plain = capture_args("in.mp4", "c.png", 1.25, None);
+        assert_eq!(&plain[..4], ["-ss", "1.250", "-i", "in.mp4"]);
+        assert!(!plain.contains(&"-vf".to_string()));
+        assert_eq!(plain.last().unwrap(), "c.png");
+        let hdr = capture_args("in.mp4", "c.png", -3.0, Some("SDR"));
+        assert_eq!(hdr[1], "0.000");
+        let vf = hdr.iter().position(|a| a == "-vf").unwrap();
+        assert_eq!(hdr[vf + 1], "SDR");
+    }
 
     fn video(codec: &str, pix: &str) -> StreamInfo {
         StreamInfo {

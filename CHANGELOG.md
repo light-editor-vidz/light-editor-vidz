@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+### Added
+
+- Video view: a **Capture** button saves the displayed frame as a full-size PNG, or the frame at a time you type. The capture can then be saved anywhere or opened in the Image tab.
+
 ## [1.5.0] - 2026-12-22
 
 ### Added

@@ -7,6 +7,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le pr
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+### Ajouté
+
+- Vue Vidéo : un bouton **Capturer** prend l’image affichée en PNG pleine taille, ou celle d’un temps saisi. La capture peut ensuite être enregistrée où l’on veut ou ouverte dans l’onglet Image.
+
 ## [1.5.0] - 2026-12-22
 
 ### Ajouté

@@ -27,6 +27,7 @@ use video_export::silence::{self, Silence};
 pub const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "mov", "avi", "mkv", "webm", "flv", "m4v"];
 const RECENT_FILE: &str = "recent-video.json";
 const MERGED_PREFIX: &str = "lev_merge_";
+const CAPTURE_PREFIX: &str = "lev_capture_";
 
 /// La file d'exports et l'aperçu en cours, gérés par Tauri.
 pub struct VideoState {
@@ -237,8 +238,9 @@ fn run_job(options: &ExportOptions, ctx: &video_export::queue::JobContext) -> Re
 
 /// Préfixes des fichiers et dossiers temporaires de la vue Vidéo (exports, aperçus, fusions,
 /// mixages de sous-titres).
-const TEMP_PREFIXES: [&str; 5] = [
+const TEMP_PREFIXES: [&str; 6] = [
     "lev_export_",
+    "lev_capture_",
     "lev_preview_",
     "lev_merge_",
     "lev_subs_mix_",
@@ -764,6 +766,102 @@ pub async fn video_frames(
         });
         let _ = std::fs::remove_dir_all(&work);
         Ok(frames)
+    })
+    .await
+}
+
+/// Une image de la vidéo à `time` secondes, en PNG pleine taille dans le dossier temporaire ;
+/// renvoie son chemin (lisible par l'aperçu et par l'onglet Image).
+#[tauri::command]
+pub async fn video_capture_frame<R: Runtime>(
+    app: AppHandle<R>,
+    approved: State<'_, Approved>,
+    path: String,
+    time: f64,
+) -> Result<String, CmdError> {
+    approved.check_input(&path).map_err(CmdError::from)?;
+    if !time.is_finite() {
+        return Err(CmdError::from(anyhow::anyhow!("Invalid capture time")));
+    }
+    let runner = ProcessRunner::system(Arc::new(AtomicBool::new(false)));
+    let out = unpredictable_temp(CAPTURE_PREFIX, ".png");
+    let (input, output) = (path, out.to_string_lossy().into_owned());
+    let target = output.clone();
+    blocking(move || {
+        let sdr = runner.probe(&input).ok().and_then(|i| i.sdr_filter());
+        runner
+            .run(
+                &video_export::preview::capture_args(&input, &target, time, sdr.as_deref()),
+                &mut |_| {},
+            )
+            .map_err(|e| e.to_string())?;
+        // Au-delà de la fin, ffmpeg réussit sans rien écrire.
+        if std::fs::metadata(&target).map_or(true, |m| m.len() == 0) {
+            let _ = std::fs::remove_file(&target);
+            return Err("No frame at this time".to_string());
+        }
+        Ok(())
+    })
+    .await?;
+    approved.allow_input(&output);
+    authorize(&app, &output).map_err(CmdError::from)?;
+    Ok(output)
+}
+
+/// « Enregistrer sous » d'une capture : seule la destination renvoyée peut être écrite.
+#[tauri::command]
+pub async fn video_pick_capture_output<R: Runtime>(
+    app: AppHandle<R>,
+    approved: State<'_, Approved>,
+    default_name: Option<String>,
+) -> Result<Option<OutputChoice>, CmdError> {
+    let handle = app.clone();
+    let default = default_name.unwrap_or_else(|| "capture.png".into());
+    let picked = blocking(move || {
+        let mut d = handle
+            .dialog()
+            .file()
+            .set_file_name(default)
+            .add_filter("PNG", &["png"]);
+        if let Some(w) = handle.get_webview_window("main") {
+            d = d.set_parent(&w);
+        }
+        Ok(d.blocking_save_file()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await?;
+    let Some(path) = picked else { return Ok(None) };
+    let final_path = video_export::plan::ensure_extension(&path, "png");
+    let confirm_overwrite = final_path != path && Path::new(&final_path).exists();
+    approved.allow_output(&final_path);
+    Ok(Some(OutputChoice {
+        path: final_path,
+        confirm_overwrite,
+    }))
+}
+
+/// Copie une capture (déjà faite par `video_capture_frame`) vers la destination choisie.
+#[tauri::command]
+pub async fn video_save_capture(
+    approved: State<'_, Approved>,
+    capture: String,
+    destination: String,
+) -> Result<(), CmdError> {
+    approved.check_input(&capture).map_err(CmdError::from)?;
+    approved
+        .check_output(&destination)
+        .map_err(CmdError::from)?;
+    if !Path::new(&capture)
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with(CAPTURE_PREFIX))
+    {
+        return Err(CmdError::from(anyhow::anyhow!("Not a capture")));
+    }
+    blocking(move || {
+        std::fs::copy(&capture, &destination)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     })
     .await
 }

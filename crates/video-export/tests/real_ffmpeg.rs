@@ -603,3 +603,25 @@ fn the_silences_of_a_real_file_are_found() {
         );
     }
 }
+
+#[test]
+fn a_capture_is_a_full_size_png_of_the_asked_moment() {
+    let Some(runner) = runner() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let clip = make_clip(&runner, dir.path());
+    let early = dir.path().join("early.png").to_string_lossy().into_owned();
+    let late = dir.path().join("late.png").to_string_lossy().into_owned();
+
+    for (out, time) in [(&early, 0.5), (&late, 4.0)] {
+        let args = video_export::preview::capture_args(&clip, out, time, None);
+        runner.run(&args, &mut |_| {}).expect("la capture se fait");
+    }
+
+    let a = std::fs::read(&early).unwrap();
+    let b = std::fs::read(&late).unwrap();
+    assert_eq!(&a[..8], b"\x89PNG\r\n\x1a\n");
+    // Taille d'origine (320 × 240), et deux instants différents donnent deux images différentes.
+    assert_eq!(u32::from_be_bytes(a[16..20].try_into().unwrap()), 320);
+    assert_eq!(u32::from_be_bytes(a[20..24].try_into().unwrap()), 240);
+    assert_ne!(a, b);
+}

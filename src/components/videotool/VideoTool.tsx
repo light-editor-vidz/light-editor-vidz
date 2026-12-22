@@ -31,6 +31,7 @@ import type { SubtitleCue } from "./utils/srt";
 import { DEFAULT_SUBTITLE_STYLE } from "./types";
 import type { CropRect, EditorState, SubtitleAnimation, SubtitleStyle, TrimSegment } from "./types";
 import type { StabilizeLevel } from "./hooks/useHistory";
+import CapturePanel from "./components/CapturePanel";
 import { useT } from "./i18n";
 import { useTranslation } from "react-i18next";
 import { History as HistoryIcon } from "lucide-react";
@@ -76,6 +77,8 @@ interface Props {
   onOpenPath: (path: string) => void;
   /** Ouvre ce fichier audio dans un onglet de l'outil Audio. */
   onOpenAudio: (path: string) => void;
+  /** Ouvre cette image dans un onglet de l'outil Image. */
+  onOpenImage: (path: string) => void;
   onClose: () => void;
   /** Enregistre ce qui doit être demandé avant de fermer l'onglet (modifications non exportées). */
   registerCloseGuard: (guard: () => Promise<boolean>) => () => void;
@@ -91,7 +94,16 @@ export default function VideoTool(props: Props) {
   );
 }
 
-function VideoToolView({ path, origin, onOpenFile, onOpenPath, onOpenAudio, onClose, registerCloseGuard }: Props) {
+function VideoToolView({
+  path,
+  origin,
+  onOpenFile,
+  onOpenPath,
+  onOpenAudio,
+  onOpenImage,
+  onClose,
+  registerCloseGuard,
+}: Props) {
   const owner = useVideoOwner();
   const { t } = useT();
   const tabActive = useTabActive();
@@ -965,6 +977,17 @@ function VideoToolView({ path, origin, onOpenFile, onOpenPath, onOpenAudio, onCl
           onPlayPause={handlePlayPause}
           onSeek={seekVirtual}
         >
+          {videoPath && (
+            <CapturePanel
+              videoPath={videoPath}
+              getCurrentTime={() => videoRef.current?.currentTime ?? 0}
+              duration={duration}
+              toSourceTime={(shown) => virtualToReal(shown, keptSegments)}
+              owner={owner}
+              onOpenImage={onOpenImage}
+              onMessage={setToast}
+            />
+          )}
           <SafeZoneSelect
             className="vc-select"
             value={safeZone}
