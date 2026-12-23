@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-23
+
+### Added
+
+- Timeline: drag a clip’s line up or down to change the stacking order (the top line is the front). The lines now list the front first, like the layers panel.
+
+### Fixed
+
+- Moving the time bar no longer selects the timeline text (the orange band on the lines).
+
 ## [1.6.0] - 2026-12-22
 
 ### Added

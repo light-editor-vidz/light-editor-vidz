@@ -8,7 +8,7 @@ import type { Project } from "../../bindings/Project";
 import type { Composition } from "../../bindings/Composition";
 import type { Element } from "../../bindings/Element";
 import type { AudioTrack } from "../../bindings/AudioTrack";
-import { startHorizontalDrag } from "../../lib/pointerDrag";
+import { startHorizontalDrag, startVerticalDrag } from "../../lib/pointerDrag";
 import { snap, SNAP_PX, trimAudioStart, trimElementStart } from "../../lib/timelineEdit";
 import type { ElementPatch } from "../../lib/elements";
 import { useClockValue, type PlaybackClock } from "../../lib/playbackClock";
@@ -39,6 +39,8 @@ interface Props {
   /** Rognage par le bord gauche : le nouvel état du clip, calculé depuis son état au début du geste. */
   onTrimElement: (elementId: string, patch: ElementPatch) => void;
   onTrimAudio: (trackId: string, patch: Partial<AudioTrack>) => void;
+  /** Glisser une ligne vers le haut ou le bas : l'élément prend cette place dans l'ordre d'empilement. */
+  onReorderElement: (elementId: string, toIndex: number) => void;
   /** Calque d'effet sélectionné : « Supprimer » ne retire alors que lui. */
   selectedEffectId?: string | null;
   onSelectEffect: (elementId: string, layerId: string) => void;
@@ -112,6 +114,7 @@ function Timeline({
   onUpdateVideoLayer,
   onTrimElement,
   onTrimAudio,
+  onReorderElement,
   selectedEffectId,
   onSelectEffect,
   onSplit,
@@ -167,6 +170,8 @@ function Timeline({
 
   // Repère sur lequel le bord déplacé est collé, affiché pendant le geste.
   const [guide, setGuide] = useState<number | null>(null);
+  // Ligne qu'on glisse pour changer l'ordre d'empilement, et celle sur laquelle elle tomberait.
+  const [reorder, setReorder] = useState<{ id: string; targetId: string } | null>(null);
 
   /** Les bords sur lesquels se coller : scènes, clips, calques, pistes, fins des fichiers et tête
    * de lecture, sauf ceux qui bougent avec ce qu'on déplace. */
@@ -224,6 +229,36 @@ function Timeline({
         apply(delta + (found?.delta ?? 0));
       },
       () => setGuide(null),
+    );
+  }
+
+  /** L'élément sur lequel la ligne glissée atterrirait : celui dont la ligne est sous le pointeur. */
+  function rowUnder(clientY: number, shown: Element[]): Element | undefined {
+    const rows = lanesRef.current?.parentElement?.querySelectorAll<HTMLElement>("[data-element-row]");
+    let target: Element | undefined;
+    rows?.forEach((row) => {
+      if (row.getBoundingClientRect().top <= clientY) {
+        target = shown.find((el) => el.id === row.dataset.elementRow) ?? target;
+      }
+    });
+    return target ?? shown[0];
+  }
+
+  function startRowDrag(comp: Composition, el: Element, shown: Element[], e: ReactPointerEvent) {
+    onSelectElement(el.id);
+    let target: Element = el;
+    startVerticalDrag(
+      e,
+      (clientY) => {
+        target = rowUnder(clientY, shown) ?? el;
+        setReorder({ id: el.id, targetId: target.id });
+      },
+      (moved) => {
+        setReorder(null);
+        if (!moved || target.id === el.id) return;
+        const toIndex = comp.elements.findIndex((other) => other.id === target.id);
+        if (toIndex >= 0) onReorderElement(el.id, toIndex);
+      },
     );
   }
 
@@ -313,8 +348,18 @@ function Timeline({
   // éléments de ce type superposés — sinon plusieurs éléments actifs en même temps se recouvrent
   // visuellement dans la même ligne.
   const visibleElements = activeComp?.elements.filter((el) => matchesQuery(el.name)) ?? [];
+  // Le dessus de la pile (dernier du tableau) en haut, comme dans le panneau des calques.
+  const shownElements = [...visibleElements].reverse();
   // Pistes globales au projet : toujours affichées, quelle que soit la scène active.
   const visibleAudioTracks = project.audio_tracks.filter((track) => matchesQuery(track.name));
+
+  /** Le trait de dépôt : au-dessus de la ligne visée quand on monte, en dessous quand on descend. */
+  function reorderMark(id: string): string {
+    if (!reorder || reorder.targetId !== id || reorder.id === id) return "";
+    const from = visibleElements.findIndex((el) => el.id === reorder.id);
+    const to = visibleElements.findIndex((el) => el.id === id);
+    return to > from ? " drop-above" : " drop-below";
+  }
 
   return (
     <section className="editor-timeline">
@@ -407,9 +452,14 @@ function Timeline({
       <div className="timeline-body">
         <div className="timeline-labels">
           <div className="timeline-label-row timeline-label-scenes">{t("timeline.scenes")}</div>
-          {visibleElements.map((el) => (
+          {shownElements.map((el) => (
             <Fragment key={el.id}>
-              <div className="timeline-label-row">
+              <div
+                className={`timeline-label-row timeline-label-draggable${reorder?.id === el.id ? " dragging" : ""}${reorderMark(el.id)}`}
+                data-element-row={el.id}
+                title={t("timeline.reorderHint")}
+                onPointerDown={(e) => activeComp && startRowDrag(activeComp, el, shownElements, e)}
+              >
                 <span className="timeline-label-dot" style={{ background: COLOR_BY_TYPE[el.type] }} />
                 <span className="timeline-label-name">{el.name}</span>
               </div>
@@ -521,7 +571,7 @@ function Timeline({
           </div>
 
           {activeComp &&
-            visibleElements.map((el) => {
+            shownElements.map((el) => {
               const dur = el.duration ?? activeComp.duration - el.start_time;
               const left = (activeComp.start_time + el.start_time) * pxPerSec;
               const width = Math.max(10, dur * pxPerSec - 2);

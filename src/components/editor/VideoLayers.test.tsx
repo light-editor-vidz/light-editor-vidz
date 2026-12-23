@@ -213,6 +213,7 @@ describe("effect layers of a video", () => {
         onUpdateVideoLayer={onUpdateVideoLayer}
         onTrimElement={noop}
         onTrimAudio={noop}
+        onReorderElement={noop}
         onSelectEffect={noop}
         onSplit={noop}
         onDelete={noop}

@@ -1161,6 +1161,7 @@ export default function Editor({
         onUpdateVideoLayer={sUpdateVideoLayer}
         onTrimElement={sTrimElement}
         onTrimAudio={sTrimAudio}
+        onReorderElement={sReorderLayer}
         selectedEffectId={getSelectedEffect()?.layer.id ?? null}
         onSelectEffect={sSelectEffect}
         onSplit={sSplit}

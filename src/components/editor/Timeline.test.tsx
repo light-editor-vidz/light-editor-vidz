@@ -75,6 +75,7 @@ function setup(over: Partial<Parameters<typeof Timeline>[0]> & { currentTime?: n
     onUpdateVideoLayer: vi.fn(),
     onTrimElement: vi.fn(),
     onTrimAudio: vi.fn(),
+    onReorderElement: vi.fn(),
     onSelectEffect: vi.fn(),
     onAddComposition: vi.fn(),
     onSeek: vi.fn(),
@@ -430,7 +431,8 @@ describe("Timeline — element clips", () => {
   const withElements = project({
     compositions: [
       composition({
-        elements: [element(), element({ id: "e2", name: "Logo", type: "image", src: "a.png", start_time: 2 })],
+        // Le dessus de la pile (dernier) est affiché en premier : « Title » est la première ligne.
+        elements: [element({ id: "e2", name: "Logo", type: "image", src: "a.png", start_time: 2 }), element()],
       }),
     ],
   });
@@ -440,6 +442,82 @@ describe("Timeline — element clips", () => {
 
     expect(qa(".timeline-label-name").map((n) => n.textContent)).toEqual(["Title", "Logo"]);
     expect(qa(".timeline-clip")).toHaveLength(2);
+  });
+
+  describe("stacking order", () => {
+    const three = project({
+      compositions: [
+        composition({
+          // Du dessous au dessus : Back, Middle, Front. Affichage : Front, Middle, Back.
+          elements: [
+            element({ id: "a", name: "Back" }),
+            element({ id: "b", name: "Middle" }),
+            element({ id: "c", name: "Front" }),
+          ],
+        }),
+      ],
+    });
+    /** Les trois lignes font 30 px de haut, la première commence à 100. */
+    function placeRows() {
+      qa("[data-element-row]").forEach((row, i) => {
+        row.getBoundingClientRect = () => ({ top: 100 + i * 30, height: 30 }) as DOMRect;
+      });
+    }
+    const dragRow = (name: string, toY: number) => {
+      const row = qa("[data-element-row]").find((r) => r.textContent === name)!;
+      fireEvent.pointerDown(row, { clientX: 10, clientY: 110 });
+      fireEvent.pointerMove(window, { buttons: 1, clientX: 10, clientY: toY });
+      fireEvent.pointerUp(window);
+    };
+
+    it("shows the top of the stack on the first line", () => {
+      setup({ project: three });
+
+      expect(qa(".timeline-label-name").map((n) => n.textContent)).toEqual(["Front", "Middle", "Back"]);
+    });
+
+    it("sends an element back when its line is dropped lower", () => {
+      const { onReorderElement } = setup({ project: three });
+      placeRows();
+
+      dragRow("Front", 165); // sur la troisième ligne (« Back »)
+
+      expect(onReorderElement).toHaveBeenCalledWith("c", 0);
+    });
+
+    it("brings an element forward when its line is dropped higher", () => {
+      const { onReorderElement } = setup({ project: three });
+      placeRows();
+
+      dragRow("Back", 90); // au-dessus de la première ligne
+
+      expect(onReorderElement).toHaveBeenCalledWith("a", 2);
+    });
+
+    it("changes nothing for a simple click or a drop on its own line", () => {
+      const { onReorderElement, onSelectElement } = setup({ project: three });
+      placeRows();
+
+      dragRow("Middle", 110); // ne bouge pas assez
+      dragRow("Middle", 140); // retombe sur sa propre ligne
+
+      expect(onReorderElement).not.toHaveBeenCalled();
+      expect(onSelectElement).toHaveBeenCalledWith("b");
+    });
+
+    it("marks where the line would land while dragging", () => {
+      setup({ project: three });
+      placeRows();
+      const row = qa("[data-element-row]").find((r) => r.textContent === "Front")!;
+
+      fireEvent.pointerDown(row, { clientX: 10, clientY: 110 });
+      fireEvent.pointerMove(window, { buttons: 1, clientX: 10, clientY: 165 });
+
+      expect(row.className).toContain("dragging");
+      expect(qa(".drop-below")).toHaveLength(1);
+      fireEvent.pointerUp(window);
+      expect(qa(".drop-below")).toHaveLength(0);
+    });
   });
 
   it("marks the selected clips", () => {

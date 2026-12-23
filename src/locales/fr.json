@@ -453,6 +453,7 @@
     "duplicateScene": "Dupliquer la scène",
     "renameSceneHint": "Double-cliquer pour renommer",
     "beyondMedia": "Ce clip est plus long que son média",
+    "reorderHint": "Glisser vers le haut ou le bas pour changer l’ordre d’empilement",
     "confirmDeleteScene": "La séquence « {{name}} » n’est pas vide. La supprimer avec tout ce qu’elle contient ?"
   },
   "loudness": {

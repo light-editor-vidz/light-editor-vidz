@@ -7,6 +7,16 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le pr
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-23
+
+### Ajouté
+
+- Timeline : glisser la ligne d’un clip vers le haut ou le bas change l’ordre d’empilement (la ligne du haut est au premier plan). Les lignes listent désormais le premier plan en haut, comme le panneau des calques.
+
+### Corrigé
+
+- Déplacer la barre de temps ne sélectionne plus le texte de la timeline (bande orange sur les lignes).
+
 ## [1.6.0] - 2026-12-22
 
 ### Ajouté

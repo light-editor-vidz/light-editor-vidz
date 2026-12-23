@@ -453,6 +453,7 @@
     "duplicateScene": "Duplicate scene",
     "renameSceneHint": "Double-click to rename",
     "beyondMedia": "This clip is longer than its media",
+    "reorderHint": "Drag up or down to change the stacking order",
     "confirmDeleteScene": "The scene “{{name}}” is not empty. Delete it with everything it contains?"
   },
   "loudness": {

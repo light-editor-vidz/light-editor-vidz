@@ -1425,7 +1425,9 @@ describe("Editor — glissers sur la timeline", () => {
 
   it("déplace un clip d'élément dans la scène", async () => {
     await renderEditor();
-    const clip = document.querySelector(".timeline-clip") as HTMLElement;
+    // Le premier élément est tout en bas de la pile, donc sur la dernière ligne.
+    const clips = document.querySelectorAll<HTMLElement>(".timeline-clip");
+    const clip = clips[clips.length - 1];
 
     dragBy(clip, 80);
 
@@ -1433,9 +1435,24 @@ describe("Editor — glissers sur la timeline", () => {
     expect(els[0].start_time).toBeCloseTo(2, 5);
   });
 
+  it("réordonne l'empilement en glissant une ligne de la timeline", async () => {
+    await renderEditor();
+    const names = () => [...document.querySelectorAll(".timeline-label-name")].map((n) => n.textContent);
+    expect(names()).toEqual(["two", "one"]); // le dessus de la pile en premier
+    const top = document.querySelector("[data-element-row]") as HTMLElement;
+
+    fireEvent.pointerDown(top, { clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 0, clientY: 100 }); // sous les lignes
+    fireEvent.pointerUp(window);
+
+    expect(names()).toEqual(["one", "two"]);
+    expect(elementsOf(await savedProject()).map((e) => e.id)).toEqual(["two", "one"]);
+  });
+
   it("redimensionne un clip d'élément", async () => {
     await renderEditor();
-    const handle = document.querySelector(".timeline-clip .timeline-clip-resize") as HTMLElement;
+    const handles = document.querySelectorAll<HTMLElement>(".timeline-clip .timeline-clip-resize");
+    const handle = handles[handles.length - 1];
 
     dragBy(handle, -80);
 

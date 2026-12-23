@@ -40,3 +40,38 @@ export function startHorizontalDrag(
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", up);
 }
+
+/**
+ * Démarre un glisser vertical au clic (réordonner des lignes). `onMove` reçoit la position
+ * verticale du pointeur dès que le geste dépasse le seuil ; `onEnd(moved)` clôt le geste
+ * (`moved` faux : c'était un simple clic).
+ */
+export function startVerticalDrag(
+  e: ReactPointerEvent,
+  onMove: (clientY: number) => void,
+  onEnd: (moved: boolean) => void,
+) {
+  e.stopPropagation();
+  e.preventDefault();
+  const startY = e.clientY;
+  let moved = false;
+
+  function move(ev: PointerEvent) {
+    if (ev.buttons === 0) {
+      up();
+      return;
+    }
+    if (!moved && Math.abs(ev.clientY - startY) <= DRAG_THRESHOLD_PX) return;
+    moved = true;
+    onMove(ev.clientY);
+  }
+  function up() {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    onEnd(moved);
+  }
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
